@@ -159,6 +159,8 @@ class WorldEventServiceTest {
     assertEquals(3, savedEvent.getSeverity());
     assertTrue(savedEvent.getManpowerDelta() > 0);
     assertTrue(savedEvent.getInfluenceDelta() > 0);
+    assertTrue(savedEvent.getManpowerDelta() <= 3);
+    assertTrue(savedEvent.getInfluenceDelta() <= 3);
     assertEquals(0, savedEvent.getWealthDelta());
   }
 

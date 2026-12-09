@@ -3,7 +3,7 @@ spring:
     host: ${MAIL_HOST:localhost}
     port: ${MAIL_PORT:25}
     username: ${MAIL_USERNAME:}
-    password: ${MAIL_PASSWORD:}
+    password: ${RESEND_API_KEY:${MAIL_PASSWORD:}}
     properties:
       mail.smtp.auth: ${MAIL_SMTP_AUTH:false}
       mail.smtp.starttls.enable: ${MAIL_SMTP_STARTTLS_ENABLE:false}
@@ -44,3 +44,6 @@ app:
     expiration-ms: ${PASSWORD_RESET_EXPIRATION_MS:900000}
     frontend-url: ${FRONTEND_URL:http://localhost:5173}
     from: ${MAIL_FROM:noreply@localhost}
+  email-verification:
+    expiration-ms: ${EMAIL_VERIFICATION_EXPIRATION_MS:86400000}
+    frontend-url: ${FRONTEND_URL:http://localhost:5173}

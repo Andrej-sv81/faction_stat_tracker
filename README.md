@@ -16,7 +16,7 @@ Register an account, create a world, then run simulations. `GET /api/worlds/{id}
 
 Event types are stored in the `event_types` table and seeded from `backend/src/main/resources/faction_event_categories.csv` when the API starts. Existing catalog entries are not overwritten by startup seeding. `GET /api/event-types` returns the enabled types and their metadata. Event requests send only the stable `type` code; the event's category/domain is derived from that catalog entry. Targeting is inferred from faction IDs: no target IDs applies the event to every faction, one ID targets one faction, and two distinct IDs target both factions. Random simulation chooses an enabled catalog type, and imported events must reference an enabled type code.
 
-Generated random events use the selected type's impact profile instead of assigning a random sign to a random stat. For example, alliances improve manpower and influence, monetary gains increase wealth, and conflicts reduce manpower, wealth, and power. Ambiguous events such as migration can represent either an influx or an exodus. This applies to both the backend random-turn action and the Go runner; manually authored events continue to use their explicitly supplied deltas.
+Generated random events use the selected type's impact profile instead of assigning a random sign to a random stat. For example, alliances improve manpower and influence, monetary gains increase wealth, and conflicts reduce manpower, wealth, and power. Ambiguous events such as migration can represent either an influx or an exodus. To keep generated turns gradual, their base magnitude is now a random value from 1 to the selected severity (1–5); effects are softened further as a stat approaches 0 or 100. Severity 3 therefore generates no more than 3 points per affected stat before boundary softening. This applies to dashboard random and periodic turns and to the Go runner; manually authored events continue to use their explicitly supplied deltas.
 
 Faction and event responses include a `version`. Include that value in faction and event `PUT` requests. Updates with a stale version return `409 Conflict`; reload the resource before retrying.
 
@@ -45,7 +45,7 @@ Example event request:
 
 ### Go world simulation runner
 
-The Go runner creates random events through the authenticated Java API, so faction changes and chronicle logs are persisted by the backend. It starts paused; use `play`, `pause`, `interval <minutes>`, and `severity <1-5>` in its console. Severity scales generated stat deltas; manually submitted event deltas remain exact. The interval and play state live in the runner process and reset when it exits.
+The Go runner creates random events through the authenticated Java API, so faction changes and chronicle logs are persisted by the backend. It starts paused; use `play`, `pause`, `interval <minutes>`, and `severity <1-5>` in its console. Severity sets the maximum generated delta, with a value from 1 through that severity chosen per event; impacts are softened near stat boundaries. Manually submitted event deltas remain exact. The interval and play state live in the runner process and reset when it exits.
 
 ```powershell
 cd tools\world-simulation
@@ -61,5 +61,18 @@ Configure `MAIL_HOST`, `MAIL_PORT`, `MAIL_FROM`, and any required SMTP credentia
 
 - `POST /api/auth/password-reset/request` with `{"email":"user@example.com"}`
 - `POST /api/auth/password-reset/confirm` with `{"token":"...","newPassword":"..."}`
+
+### Email verification
+
+New accounts are created as unverified and receive no access or refresh tokens until they confirm their email. The verification link expires after 24 hours by default and can only be used once; the backend stores only a hash of the token. Sign-in is rejected until verification succeeds. The frontend displays a confirmation screen, supports resending the email, and sends the token in a POST request from the URL fragment so it is not included in HTTP requests or referrer headers.
+
+- `POST /api/auth/email-verification/request` with `{"email":"user@example.com"}` returns a generic `202 Accepted` response.
+- `POST /api/auth/email-verification/confirm` with `{"token":"..."}` verifies the account.
+
+Set `EMAIL_VERIFICATION_EXPIRATION_MS` to change the link lifetime. Existing users are treated as verified when the schema is updated. The verification sender uses the same `JavaMailSender` configuration as password resets.
+
+For Resend SMTP, set `MAIL_HOST=smtp.resend.com`, `MAIL_PORT=587`, `MAIL_USERNAME=resend`, `MAIL_SMTP_AUTH=true`, and `MAIL_SMTP_STARTTLS_ENABLE=true`. For this project, the sender should be `noreply@mail.factionchronicle.party` after `mail.factionchronicle.party` is verified in Resend. In local Docker development, put `RESEND_API_KEY` in the ignored `.env.development` file; in deployment, configure it as a secret. Spring uses it as the SMTP password. Never commit or paste the key into chat. Production also requires `FRONTEND_URL` to be the deployed HTTPS frontend origin.
+
+For local Docker development, `.env.development.example` configures Mailpit on port 1025; open `http://localhost:8025` to view captured messages and click the verification link. This requires no domain and does not send mail externally. Compose passes `.env.development` settings through to the backend, so changing them to the Resend values above enables real delivery after the domain and DNS are verified. When running the backend directly on the host while Mailpit is running in Compose, use `MAIL_HOST=localhost` and `MAIL_PORT=1025`.
 
 The browser should obtain a CSRF token from `GET /api/auth/csrf` before sending these state-changing requests. The reset link targets `/reset-password#token=...` on `FRONTEND_URL`, keeping the token in the URL fragment so it is not sent in HTTP requests or referrer headers; the frontend page is responsible for reading it and submitting the token and new password.

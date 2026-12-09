@@ -65,12 +65,16 @@ public class WorldSimulationService {
                 .findAny()
                 .orElse(first)
             : first;
+    int magnitude = 1 + random.nextInt(severity);
     RandomEventImpact.StatDeltas impacts =
         RandomEventImpact.forEvent(
             type.getCode(),
             type.getDomain(),
-            severity * 2 + random.nextInt(severity * 2 + 1),
+            magnitude,
             random);
+    impacts =
+        RandomEventImpact.balanceForTargets(
+            impacts, hasSecondTarget ? List.of(first, second) : List.of(first));
     String description =
         type.getDescription() == null || type.getDescription().isBlank()
             ? type.getName()

@@ -9,27 +9,29 @@ interface Session extends TokenPair {
 }
 
 type Screen = 'dashboard' | 'settings';
-type AuthMode = 'login' | 'reset-password';
+type AuthMode = 'login' | 'reset-password' | 'verify-email';
 
 function createSession(tokens: TokenPair): Session {
   return { ...tokens, expiresAt: Date.now() + tokens.expiresIn * 1000 };
 }
 
-function getResetToken(): string {
+function getActionToken(): string {
   return new URLSearchParams(window.location.hash.slice(1)).get('token') ?? '';
 }
 
 export default function App() {
   const isResetRoute = window.location.pathname.endsWith('/reset-password');
+  const isVerifyRoute = window.location.pathname.endsWith('/verify-email');
+  const isAuthActionRoute = isResetRoute || isVerifyRoute;
   const [session, setSession] = useState<Session | null>(null);
-  const [booting, setBooting] = useState(!isResetRoute);
+  const [booting, setBooting] = useState(!isAuthActionRoute);
   const [bootError, setBootError] = useState('');
   const [authNotice, setAuthNotice] = useState('');
   const [screen, setScreen] = useState<Screen>('dashboard');
   const [logoutBusy, setLogoutBusy] = useState(false);
 
   useEffect(() => {
-    if (isResetRoute) return;
+    if (isAuthActionRoute) return;
     let active = true;
     api
       .refresh()
@@ -52,7 +54,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [isResetRoute]);
+  }, [isAuthActionRoute]);
 
   useEffect(() => {
     if (!session) return;
@@ -82,6 +84,7 @@ export default function App() {
     setBootError('');
     try {
       await api.logout(session.accessToken);
+      window.history.replaceState(null, '', '/');
       setSession(null);
       setAuthNotice('You have signed out.');
     } catch (reason) {
@@ -120,10 +123,13 @@ export default function App() {
           </div>
         )}
         <AuthScreen
-          initialMode={isResetRoute ? 'reset-password' : 'login'}
+          initialMode={
+            isResetRoute ? 'reset-password' : isVerifyRoute ? 'verify-email' : 'login'
+          }
           notice={authNotice}
           onAuthenticated={handleAuthenticated}
-          resetToken={getResetToken()}
+          resetToken={isResetRoute ? getActionToken() : ''}
+          verificationToken={isVerifyRoute ? getActionToken() : ''}
         />
       </>
     );

@@ -72,6 +72,7 @@ export class ApiError extends Error {
   constructor(
     message: string,
     public readonly status: number,
+    public readonly code?: string,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -128,13 +129,15 @@ async function request<T>(
 
   if (!response.ok) {
     let message = `Request failed (${response.status}).`;
+    let code: string | undefined;
     try {
-      const body = (await response.json()) as { error?: string };
+      const body = (await response.json()) as { error?: string; code?: string };
       if (body.error) message = body.error;
+      code = body.code;
     } catch {
       // Some server errors have no JSON body.
     }
-    throw new ApiError(message, response.status);
+    throw new ApiError(message, response.status, code);
   }
 
   if ([202, 204].includes(response.status)) return undefined as T;
@@ -148,9 +151,19 @@ export const api = {
       body: { email, password },
     }),
   register: (email: string, password: string) =>
-    request<TokenPair>('/api/auth/register', {
+    request<void>('/api/auth/register', {
       method: 'POST',
       body: { email, password },
+    }),
+  requestEmailVerification: (email: string) =>
+    request<void>('/api/auth/email-verification/request', {
+      method: 'POST',
+      body: { email },
+    }),
+  verifyEmail: (token: string) =>
+    request<void>('/api/auth/email-verification/confirm', {
+      method: 'POST',
+      body: { token },
     }),
   refresh: () =>
     request<TokenPair>('/api/auth/refresh', {

@@ -1,10 +1,16 @@
 package com.dnd.simulator.service;
 
+import com.dnd.simulator.entity.Faction;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
+import java.util.function.ToIntFunction;
 
 final class RandomEventImpact {
+  private static final int STAT_MAXIMUM = 100;
+  private static final int FULL_IMPACT_HEADROOM = 50;
+
   private static final Map<String, Profile> PROFILES =
       Map.ofEntries(
           Map.entry("CHANGE_OF_LEADERSHIP", new Profile(-1, 0, 0, -1, 0)),
@@ -55,6 +61,38 @@ final class RandomEventImpact {
         profile.territory() * magnitude);
   }
 
+  static StatDeltas balanceForTargets(StatDeltas deltas, List<Faction> targets) {
+    return new StatDeltas(
+        balanceDelta(deltas.powerDelta(), targets, Faction::getPower),
+        balanceDelta(deltas.wealthDelta(), targets, Faction::getWealth),
+        balanceDelta(deltas.manpowerDelta(), targets, Faction::getManpower),
+        balanceDelta(deltas.influenceDelta(), targets, Faction::getInfluence),
+        balanceDelta(deltas.territoryDelta(), targets, Faction::getTerritory));
+  }
+
+  private static int balanceDelta(
+      int delta, List<Faction> targets, ToIntFunction<Faction> statValue) {
+    if (delta == 0 || targets.isEmpty()) {
+      return delta;
+    }
+
+    int averageValue =
+        targets.stream().mapToInt(statValue).sum() / targets.size();
+    int availableHeadroom =
+        delta > 0 ? STAT_MAXIMUM - averageValue : averageValue;
+    if (availableHeadroom >= FULL_IMPACT_HEADROOM) {
+      return delta;
+    }
+    if (availableHeadroom <= 0) {
+      return 0;
+    }
+
+    int magnitude =
+        (Math.abs(delta) * availableHeadroom + FULL_IMPACT_HEADROOM - 1)
+            / FULL_IMPACT_HEADROOM;
+    return Integer.signum(delta) * Math.max(1, magnitude);
+  }
+
   private static Profile fallbackProfile(String domain) {
     String normalizedDomain = domain == null ? "" : domain.toLowerCase(Locale.ROOT);
     if (normalizedDomain.contains("warfare") || normalizedDomain.contains("threat")) {
@@ -85,7 +123,7 @@ final class RandomEventImpact {
       append(result, "Manpower", manpowerDelta);
       append(result, "Influence", influenceDelta);
       append(result, "Territory", territoryDelta);
-      return result.toString();
+      return result.isEmpty() ? "No measurable stat change" : result.toString();
     }
 
     private static void append(StringBuilder result, String name, int delta) {

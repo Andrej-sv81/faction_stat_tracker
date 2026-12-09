@@ -14,7 +14,15 @@ import (
 
 func TestGenerateRandomEventUsesEventSpecificEffectsAndSeverity(t *testing.T) {
 	random := rand.New(rand.NewSource(17))
-	factions := []Faction{{ID: "faction-1", Name: "Ember Hold"}}
+	factions := []Faction{{
+		ID:        "faction-1",
+		Name:      "Ember Hold",
+		Power:     50,
+		Wealth:    50,
+		Manpower:  50,
+		Influence: 50,
+		Territory: 50,
+	}}
 	eventTypes := []EventType{{
 		Code:        "DISCOVERY",
 		Name:        "Discovery",
@@ -48,7 +56,7 @@ func TestGenerateRandomEventUsesEventSpecificEffectsAndSeverity(t *testing.T) {
 		if magnitude < 0 {
 			magnitude = -magnitude
 		}
-		if magnitude < 8 || magnitude > 16 {
+		if magnitude < 1 || magnitude > 4 {
 			t.Fatalf("delta out of severity 4 range: %d", delta)
 		}
 	}
@@ -110,10 +118,55 @@ func TestGenerateRandomEventUsesLogicalEffectsForCatalogTypes(t *testing.T) {
 			event := generateRandomEvent(
 				rand.New(rand.NewSource(21)),
 				3,
-				[]Faction{{ID: "faction-1", Name: "Ember Hold"}},
+				[]Faction{{
+					ID:        "faction-1",
+					Name:      "Ember Hold",
+					Power:     50,
+					Wealth:    50,
+					Manpower:  50,
+					Influence: 50,
+					Territory: 50,
+				}},
 				[]EventType{{Code: test.code, Domain: test.domain}},
 			)
 			test.checkDeltas(t, event)
+		})
+	}
+}
+
+func TestImpactScaleSoftensEffectsNearStatBounds(t *testing.T) {
+	tests := []struct {
+		name     string
+		profile  impactProfile
+		faction  Faction
+		expected int
+	}{
+		{
+			name:     "gain near maximum",
+			profile:  impactProfile{wealth: 1},
+			faction:  Faction{Wealth: 90},
+			expected: 1,
+		},
+		{
+			name:     "loss near minimum",
+			profile:  impactProfile{wealth: -1},
+			faction:  Faction{Wealth: 10},
+			expected: -1,
+		},
+		{
+			name:     "loss at minimum",
+			profile:  impactProfile{wealth: -1},
+			faction:  Faction{Wealth: 0},
+			expected: 0,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			deltas := test.profile.scale(5, []Faction{test.faction})
+			if deltas.wealth != test.expected {
+				t.Fatalf("wealth delta = %d, want %d", deltas.wealth, test.expected)
+			}
 		})
 	}
 }
@@ -130,7 +183,7 @@ func TestAPIClientCreatesAuthenticatedSeverityEventWithCSRF(t *testing.T) {
 			if request.Header.Get("Authorization") != "Bearer access-token" {
 				t.Errorf("missing bearer token: %q", request.Header.Get("Authorization"))
 			}
-			_, _ = writer.Write([]byte(`{"factions":[{"id":"faction-1","name":"Ember Hold"}]}`))
+			_, _ = writer.Write([]byte(`{"factions":[{"id":"faction-1","name":"Ember Hold","power":50,"wealth":50,"manpower":50,"influence":50,"territory":50}]}`))
 		case "/api/event-types":
 			_, _ = writer.Write([]byte(`[{"code":"DISCOVERY","name":"Discovery","domain":"Knowledge","description":"An artifact is found."}]`))
 		case "/api/worlds/world-1/events":

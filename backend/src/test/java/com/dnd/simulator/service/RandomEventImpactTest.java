@@ -2,7 +2,11 @@ package com.dnd.simulator.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 
+import com.dnd.simulator.entity.Faction;
+import com.dnd.simulator.entity.World;
+import java.util.List;
 import java.util.Random;
 import org.junit.jupiter.api.Test;
 
@@ -58,5 +62,53 @@ class RandomEventImpactTest {
     assertEquals(6, deltas.wealthDelta());
     assertEquals(0, deltas.powerDelta());
     assertEquals(0, deltas.manpowerDelta());
+  }
+
+  @Test
+  void softensPositiveImpactsNearTheUpperBound() {
+    Faction faction = factionWithStats(50, 90);
+    RandomEventImpact.StatDeltas raw =
+        RandomEventImpact.forEvent(
+            "MONETARY_GAIN", "Economy & Resources", 5, new Random(1));
+
+    RandomEventImpact.StatDeltas balanced =
+        RandomEventImpact.balanceForTargets(raw, List.of(faction));
+
+    assertEquals(1, balanced.wealthDelta());
+  }
+
+  @Test
+  void softensNegativeImpactsNearTheLowerBound() {
+    Faction faction = factionWithStats(50, 10);
+    RandomEventImpact.StatDeltas raw =
+        RandomEventImpact.forEvent("CONFLICT", "Warfare", 5, new Random(1));
+
+    RandomEventImpact.StatDeltas balanced =
+        RandomEventImpact.balanceForTargets(raw, List.of(faction));
+
+    assertEquals(-1, balanced.wealthDelta());
+  }
+
+  @Test
+  void removesImpactsThatCannotMoveAStatBeyondItsBound() {
+    Faction faction = factionWithStats(50, 100);
+    RandomEventImpact.StatDeltas raw =
+        RandomEventImpact.forEvent(
+            "MONETARY_GAIN", "Economy & Resources", 5, new Random(1));
+
+    RandomEventImpact.StatDeltas balanced =
+        RandomEventImpact.balanceForTargets(raw, List.of(faction));
+
+    assertEquals(0, balanced.wealthDelta());
+    assertEquals("No measurable stat change", balanced.summary());
+  }
+
+  private Faction factionWithStats(int power, int wealth) {
+    Faction faction = new Faction("Faction", "Neutral", power, null, mock(World.class));
+    faction.setWealth(wealth);
+    faction.setManpower(50);
+    faction.setInfluence(50);
+    faction.setTerritory(50);
+    return faction;
   }
 }

@@ -4,12 +4,14 @@ import com.dnd.simulator.dto.AuthDtos;
 import com.dnd.simulator.entity.AppUser;
 import com.dnd.simulator.exception.AuthenticationException;
 import com.dnd.simulator.exception.DuplicateResourceException;
+import com.dnd.simulator.exception.UnverifiedAccountException;
 import com.dnd.simulator.repository.AppUserRepository;
 import com.dnd.simulator.security.JwtService;
 import java.util.Locale;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class AuthService {
@@ -17,19 +19,23 @@ public class AuthService {
   private final PasswordEncoder encoder;
   private final JwtService jwt;
   private final RefreshTokenService refreshTokens;
+  private final EmailVerificationService emailVerification;
 
   public AuthService(
       AppUserRepository users,
       PasswordEncoder encoder,
       JwtService jwt,
-      RefreshTokenService refreshTokens) {
+      RefreshTokenService refreshTokens,
+      EmailVerificationService emailVerification) {
     this.users = users;
     this.encoder = encoder;
     this.jwt = jwt;
     this.refreshTokens = refreshTokens;
+    this.emailVerification = emailVerification;
   }
 
-  public AuthResult register(AuthDtos.Credentials credentials) {
+  @Transactional
+  public void register(AuthDtos.Credentials credentials) {
     String normalizedEmail =
         credentials.email().trim().toLowerCase(Locale.ROOT);
     if (users.findByEmail(normalizedEmail).isPresent())
@@ -40,11 +46,12 @@ public class AuthService {
           users.save(
               new AppUser(
                   normalizedEmail,
-                  encoder.encode(credentials.password())));
+                  encoder.encode(credentials.password()),
+                  false));
     } catch (DataIntegrityViolationException exception) {
       throw new DuplicateResourceException("Email already registered");
     }
-    return createResult(user);
+    emailVerification.sendVerification(user);
   }
 
   public AuthResult login(AuthDtos.Credentials credentials) {
@@ -56,6 +63,10 @@ public class AuthService {
             .orElseThrow(() -> new AuthenticationException("Invalid credentials"));
     if (!encoder.matches(credentials.password(), user.getPasswordHash()))
       throw new AuthenticationException("Invalid credentials");
+    if (!user.isEmailVerified()) {
+      throw new UnverifiedAccountException(
+          "Verify your email address before signing in.");
+    }
     return createResult(user);
   }
 

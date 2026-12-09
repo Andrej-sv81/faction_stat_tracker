@@ -4,13 +4,13 @@ import com.dnd.simulator.dto.AuthDtos;
 import com.dnd.simulator.exception.AuthenticationException;
 import com.dnd.simulator.service.AuthService;
 import com.dnd.simulator.service.AuthenticationThrottleService;
+import com.dnd.simulator.service.EmailVerificationService;
 import com.dnd.simulator.service.PasswordResetService;
 import jakarta.validation.Valid;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Duration;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.web.csrf.CsrfToken;
@@ -22,6 +22,7 @@ public class AuthController {
   private static final String REFRESH_COOKIE = "refresh_token";
   private final AuthService service;
   private final PasswordResetService passwordResetService;
+  private final EmailVerificationService emailVerificationService;
   private final boolean cookieSecure;
   private final String cookieSameSite;
   private final long refreshExpirationMs;
@@ -30,12 +31,14 @@ public class AuthController {
   public AuthController(
       AuthService service,
       PasswordResetService passwordResetService,
+      EmailVerificationService emailVerificationService,
       AuthenticationThrottleService authenticationThrottle,
       @Value("${app.cookie-secure:false}") boolean cookieSecure,
       @Value("${app.cookie-same-site:Strict}") String cookieSameSite,
       @Value("${app.refresh-expiration-ms:1209600000}") long refreshExpirationMs) {
     this.service = service;
     this.passwordResetService = passwordResetService;
+    this.emailVerificationService = emailVerificationService;
     this.authenticationThrottle = authenticationThrottle;
     this.cookieSecure = cookieSecure;
     this.cookieSameSite = cookieSameSite;
@@ -43,17 +46,15 @@ public class AuthController {
   }
 
   @PostMapping("/register")
-  public ResponseEntity<AuthDtos.TokenPair> register(
+  public ResponseEntity<Void> register(
       @Valid @RequestBody AuthDtos.Credentials credentials,
       HttpServletRequest request) {
     authenticationThrottle.checkRegistrationAttempt(
         request.getRemoteAddr());
-    AuthService.AuthResult result = service.register(credentials);
+    service.register(credentials);
     authenticationThrottle.resetRegistrationAttempt(
         request.getRemoteAddr());
-    return ResponseEntity.status(HttpStatus.CREATED)
-        .header(HttpHeaders.SET_COOKIE, refreshCookie(result.refreshToken()).toString())
-        .body(result.tokens());
+    return ResponseEntity.accepted().build();
   }
 
   @PostMapping("/login")
@@ -92,6 +93,22 @@ public class AuthController {
     authenticationThrottle.checkPasswordResetRequest(httpRequest.getRemoteAddr());
     passwordResetService.requestReset(request.email());
     return ResponseEntity.accepted().build();
+  }
+
+  @PostMapping("/email-verification/request")
+  public ResponseEntity<Void> requestEmailVerification(
+      @Valid @RequestBody AuthDtos.EmailVerificationRequest request,
+      HttpServletRequest httpRequest) {
+    authenticationThrottle.checkEmailVerificationRequest(httpRequest.getRemoteAddr());
+    emailVerificationService.requestVerification(request.email());
+    return ResponseEntity.accepted().build();
+  }
+
+  @PostMapping("/email-verification/confirm")
+  public ResponseEntity<Void> confirmEmailVerification(
+      @Valid @RequestBody AuthDtos.EmailVerificationConfirmation confirmation) {
+    emailVerificationService.verifyEmail(confirmation.token());
+    return ResponseEntity.noContent().build();
   }
 
   @PostMapping("/password-reset/confirm")

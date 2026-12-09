@@ -1,11 +1,17 @@
 import { FormEvent, useState } from 'react';
 import { api, ApiError, TokenPair } from './api';
 
-type AuthMode = 'login' | 'register' | 'request-reset' | 'reset-password';
+type AuthMode =
+  | 'login'
+  | 'register'
+  | 'request-reset'
+  | 'reset-password'
+  | 'verify-email';
 
 interface AuthScreenProps {
   initialMode: AuthMode;
   resetToken: string;
+  verificationToken: string;
   notice?: string;
   onAuthenticated: (tokens: TokenPair) => void;
 }
@@ -16,6 +22,7 @@ const fieldClass =
 export default function AuthScreen({
   initialMode,
   resetToken,
+  verificationToken,
   notice,
   onAuthenticated,
 }: AuthScreenProps) {
@@ -27,36 +34,68 @@ export default function AuthScreen({
   const [message, setMessage] = useState(notice ?? '');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [canResendVerification, setCanResendVerification] = useState(false);
 
   const isPasswordForm = mode === 'login' || mode === 'register';
+  const isEmailForm =
+    mode === 'login' ||
+    mode === 'register' ||
+    mode === 'request-reset';
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError('');
     setMessage('');
+    setCanResendVerification(false);
+    if (
+      (mode === 'register' || mode === 'reset-password') &&
+      password !== confirmation
+    ) {
+      setError('The passwords do not match.');
+      return;
+    }
+    if (mode === 'verify-email' && !verificationToken) {
+      setError('This verification link is missing its token. Request another email to continue.');
+      return;
+    }
     setBusy(true);
     try {
       if (mode === 'login') {
         onAuthenticated(await api.login(email, password));
       } else if (mode === 'register') {
-        onAuthenticated(await api.register(email, password));
+        await api.register(email, password);
+        setPassword('');
+        setConfirmation('');
+        setMode('login');
+        setMessage(
+          'Check your inbox for a verification link. You must verify your email before signing in.',
+        );
       } else if (mode === 'request-reset') {
         await api.requestPasswordReset(email);
         setMessage(
           'If an account exists for that address, password reset instructions are on their way.',
         );
+      } else if (mode === 'verify-email') {
+        await api.verifyEmail(verificationToken);
+        window.history.replaceState(null, '', '/');
+        setMode('login');
+        setMessage('Your email is verified. Sign in to continue.');
       } else {
-        if (password !== confirmation) {
-          setError('The passwords do not match.');
-          return;
-        }
         await api.confirmPasswordReset(token, password);
+        window.history.replaceState(null, '', '/');
         setPassword('');
         setConfirmation('');
         setMode('login');
         setMessage('Your password has been updated. Sign in with your new password.');
       }
     } catch (reason) {
+      if (
+        mode === 'login' &&
+        reason instanceof ApiError &&
+        reason.code === 'EMAIL_NOT_VERIFIED'
+      ) {
+        setCanResendVerification(true);
+      }
       setError(
         reason instanceof ApiError || reason instanceof Error
           ? reason.message
@@ -69,8 +108,29 @@ export default function AuthScreen({
 
   function changeMode(nextMode: AuthMode) {
     setMode(nextMode);
+    setPassword('');
+    setConfirmation('');
     setError('');
     setMessage('');
+    setCanResendVerification(false);
+  }
+
+  async function resendVerification() {
+    setError('');
+    setMessage('');
+    setBusy(true);
+    try {
+      await api.requestEmailVerification(email);
+      setMessage(
+        'If an unverified account exists for that address, a verification email has been sent.',
+      );
+    } catch (reason) {
+      setError(
+        reason instanceof Error ? reason.message : 'Could not request a verification email.',
+      );
+    } finally {
+      setBusy(false);
+    }
   }
 
   const title =
@@ -80,7 +140,9 @@ export default function AuthScreen({
         ? 'Recover your account'
         : mode === 'reset-password'
           ? 'Choose a new password'
-          : 'Return to your world';
+          : mode === 'verify-email'
+            ? 'Confirm your email'
+            : 'Return to your world';
 
   return (
     <main className="relative flex min-h-[100dvh] items-center justify-center overflow-hidden bg-[#090d16] px-4 py-8 text-slate-100">
@@ -128,18 +190,23 @@ export default function AuthScreen({
                 ? 'Enter your email and we will send instructions if an account is found.'
                 : mode === 'reset-password'
                   ? 'Use a strong password you have not used here before.'
-                  : 'Sign in to continue building your world.'}
+                  : mode === 'verify-email'
+                    ? 'Confirm the email address associated with your new account.'
+                    : 'Sign in to continue building your world.'}
           </p>
 
           <form className="mt-8 space-y-5" onSubmit={submit}>
-            {mode !== 'reset-password' && (
+            {isEmailForm && (
               <label className="block text-sm font-medium text-slate-300">
                 Email address
                 <input
                   autoComplete="email"
                   className={fieldClass}
                   maxLength={254}
-                  onChange={(event) => setEmail(event.target.value)}
+                  onChange={(event) => {
+                    setEmail(event.target.value);
+                    setCanResendVerification(false);
+                  }}
                   required
                   type="email"
                   value={email}
@@ -148,24 +215,44 @@ export default function AuthScreen({
             )}
 
             {isPasswordForm && (
-              <label className="block text-sm font-medium text-slate-300">
-                Password
-                <input
-                  autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-                  className={fieldClass}
-                  maxLength={100}
-                  minLength={8}
-                  onChange={(event) => setPassword(event.target.value)}
-                  required
-                  type="password"
-                  value={password}
-                />
+              <>
+                <label className="block text-sm font-medium text-slate-300">
+                  Password
+                  <input
+                    autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                    className={fieldClass}
+                    maxLength={100}
+                    minLength={8}
+                    onChange={(event) => {
+                      setPassword(event.target.value);
+                      setCanResendVerification(false);
+                    }}
+                    required
+                    type="password"
+                    value={password}
+                  />
+                  {mode === 'register' && (
+                    <span className="mt-2 block text-xs text-slate-500">
+                      Use at least 8 characters.
+                    </span>
+                  )}
+                </label>
                 {mode === 'register' && (
-                  <span className="mt-2 block text-xs text-slate-500">
-                    Use at least 8 characters.
-                  </span>
+                  <label className="block text-sm font-medium text-slate-300">
+                    Confirm password
+                    <input
+                      autoComplete="new-password"
+                      className={fieldClass}
+                      maxLength={100}
+                      minLength={8}
+                      onChange={(event) => setConfirmation(event.target.value)}
+                      required
+                      type="password"
+                      value={confirmation}
+                    />
+                  </label>
                 )}
-              </label>
+              </>
             )}
 
             {mode === 'reset-password' && (
@@ -211,6 +298,14 @@ export default function AuthScreen({
               </>
             )}
 
+            {mode === 'verify-email' && (
+              <p className="text-sm leading-6 text-slate-400">
+                {verificationToken
+                  ? 'Use the button below to verify your email address.'
+                  : 'This link is missing its verification token. Request another verification email from the sign-in screen.'}
+              </p>
+            )}
+
             {error && (
               <p
                 aria-live="polite"
@@ -232,7 +327,7 @@ export default function AuthScreen({
 
             <button
               className="w-full rounded-xl bg-amber-400 px-5 py-3.5 text-sm font-bold text-slate-950 shadow-lg shadow-amber-950/20 transition hover:bg-amber-300 disabled:cursor-wait disabled:opacity-60"
-              disabled={busy}
+              disabled={busy || (mode === 'verify-email' && !verificationToken)}
               type="submit"
             >
               {busy
@@ -243,7 +338,9 @@ export default function AuthScreen({
                     ? 'Create account'
                     : mode === 'request-reset'
                       ? 'Send recovery instructions'
-                      : 'Update password'}
+                      : mode === 'verify-email'
+                        ? 'Verify email'
+                        : 'Update password'}
             </button>
           </form>
 
@@ -264,6 +361,16 @@ export default function AuthScreen({
                 >
                   Create account
                 </button>
+                {canResendVerification && (
+                  <button
+                    className="text-slate-400 transition hover:text-amber-300 disabled:opacity-50"
+                    disabled={busy}
+                    onClick={() => void resendVerification()}
+                    type="button"
+                  >
+                    {busy ? 'Sending…' : 'Resend verification'}
+                  </button>
+                )}
               </>
             ) : (
               <button

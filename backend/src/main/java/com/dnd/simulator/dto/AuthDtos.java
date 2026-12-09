@@ -17,4 +17,9 @@ public final class AuthDtos {
   public record PasswordResetConfirmation(
       @NotBlank String token,
       @NotBlank @Size(min = 8, max = 100) String newPassword) {}
+
+  public record EmailVerificationRequest(@Email @NotBlank String email) {}
+
+  public record EmailVerificationConfirmation(
+      @NotBlank @Size(max = 128) String token) {}
 }

@@ -18,10 +18,12 @@ import (
 )
 
 const (
-	minimumSeverity = 1
-	maximumSeverity = 5
-	minimumInterval = time.Minute
-	maximumInterval = 24 * time.Hour
+	minimumSeverity    = 1
+	maximumSeverity    = 5
+	minimumInterval    = time.Minute
+	maximumInterval    = 24 * time.Hour
+	maximumStatValue   = 100
+	fullImpactHeadroom = 50
 )
 
 type APIClient struct {
@@ -44,8 +46,13 @@ func (e *APIError) Error() string {
 }
 
 type Faction struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Power     int    `json:"power"`
+	Wealth    int    `json:"wealth"`
+	Manpower  int    `json:"manpower"`
+	Influence int    `json:"influence"`
+	Territory int    `json:"territory"`
 }
 
 type EventType struct {
@@ -271,10 +278,8 @@ func generateRandomEvent(
 	}
 
 	profile := impactProfileFor(eventType, random)
-	maximumDelta := severity * 4
-	minimumDelta := severity * 2
-	magnitude := minimumDelta + random.Intn(maximumDelta-minimumDelta+1)
-	deltas := profile.scale(magnitude)
+	magnitude := 1 + random.Intn(severity)
+	deltas := profile.scale(magnitude, targets)
 
 	names := make([]string, len(targets))
 	for index, faction := range targets {
@@ -329,14 +334,49 @@ func impactProfileFor(eventType EventType, random *rand.Rand) impactProfile {
 	}
 }
 
-func (profile impactProfile) scale(magnitude int) statDeltas {
+func (profile impactProfile) scale(magnitude int, targets []Faction) statDeltas {
 	return statDeltas{
-		power:     profile.power * magnitude,
-		wealth:    profile.wealth * magnitude,
-		manpower:  profile.manpower * magnitude,
-		influence: profile.influence * magnitude,
-		territory: profile.territory * magnitude,
+		power:     balanceImpactDelta(profile.power*magnitude, targets, func(f Faction) int { return f.Power }),
+		wealth:    balanceImpactDelta(profile.wealth*magnitude, targets, func(f Faction) int { return f.Wealth }),
+		manpower:  balanceImpactDelta(profile.manpower*magnitude, targets, func(f Faction) int { return f.Manpower }),
+		influence: balanceImpactDelta(profile.influence*magnitude, targets, func(f Faction) int { return f.Influence }),
+		territory: balanceImpactDelta(profile.territory*magnitude, targets, func(f Faction) int { return f.Territory }),
 	}
+}
+
+func balanceImpactDelta(delta int, targets []Faction, statValue func(Faction) int) int {
+	if delta == 0 || len(targets) == 0 {
+		return delta
+	}
+
+	total := 0
+	for _, target := range targets {
+		total += statValue(target)
+	}
+	averageValue := total / len(targets)
+	availableHeadroom := averageValue
+	if delta > 0 {
+		availableHeadroom = maximumStatValue - averageValue
+	}
+	if availableHeadroom >= fullImpactHeadroom {
+		return delta
+	}
+	if availableHeadroom <= 0 {
+		return 0
+	}
+
+	deltaMagnitude := delta
+	if deltaMagnitude < 0 {
+		deltaMagnitude = -deltaMagnitude
+	}
+	magnitude := (deltaMagnitude*availableHeadroom + fullImpactHeadroom - 1) / fullImpactHeadroom
+	if magnitude < 1 {
+		magnitude = 1
+	}
+	if delta < 0 {
+		return -magnitude
+	}
+	return magnitude
 }
 
 func (profile impactProfile) multiply(factor int) impactProfile {
@@ -380,6 +420,9 @@ func narrative(eventType EventType, factions []Faction, deltas statDeltas) strin
 		impacts = append(impacts, fmt.Sprintf("%s %+d%s", stat.name, stat.value, suffix))
 	}
 	impact := strings.Join(impacts, ", ")
+	if impact == "" {
+		impact = "No measurable stat change"
+	}
 	if len(factions) == 2 {
 		impact = "Both factions: " + impact
 	}

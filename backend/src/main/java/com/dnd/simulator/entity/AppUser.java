@@ -28,9 +28,21 @@ public class AppUser {
   @Setter
   private String passwordHash;
 
+  @Column(nullable = false, columnDefinition = "boolean default true")
+  private boolean emailVerified = true;
+
   public AppUser(String email, String passwordHash) {
+    this(email, passwordHash, true);
+  }
+
+  public AppUser(String email, String passwordHash, boolean emailVerified) {
     this.email = email;
     this.passwordHash = passwordHash;
+    this.emailVerified = emailVerified;
+  }
+
+  public void verifyEmail() {
+    emailVerified = true;
   }
 
   @JsonIgnore

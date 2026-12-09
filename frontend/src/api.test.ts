@@ -46,6 +46,67 @@ describe('frontend API client', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('preserves the unverified-account code from failed login responses', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(
+        {
+          error: 'Verify your email address before signing in.',
+          code: 'EMAIL_NOT_VERIFIED',
+        },
+        401,
+      ),
+    );
+
+    await expect(api.login('keeper@example.test', 'a-long-password')).rejects.toMatchObject({
+      status: 401,
+      code: 'EMAIL_NOT_VERIFIED',
+    });
+  });
+
+  it('submits registration without creating a signed-in session', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 202 }));
+
+    await expect(
+      api.register('keeper@example.test', 'a-long-password'),
+    ).resolves.toBeUndefined();
+
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(String(url)).toBe('http://localhost:8080/api/auth/register');
+    expect(options?.method).toBe('POST');
+    expect(JSON.parse(String(options?.body))).toEqual({
+      email: 'keeper@example.test',
+      password: 'a-long-password',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends CSRF-protected email verification requests and confirmations', async () => {
+    fetchMock
+      .mockResolvedValueOnce(csrfResponse())
+      .mockResolvedValueOnce(new Response(null, { status: 202 }))
+      .mockResolvedValueOnce(csrfResponse())
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+    await expect(
+      api.requestEmailVerification('keeper@example.test'),
+    ).resolves.toBeUndefined();
+    await expect(api.verifyEmail('one-time-token')).resolves.toBeUndefined();
+
+    const [requestUrl, requestOptions] = fetchMock.mock.calls[1];
+    expect(String(requestUrl)).toBe('http://localhost:8080/api/auth/email-verification/request');
+    expect(new Headers(requestOptions?.headers).get('X-XSRF-TOKEN')).toBe('csrf-value');
+    expect(JSON.parse(String(requestOptions?.body))).toEqual({
+      email: 'keeper@example.test',
+    });
+
+    const [confirmUrl, confirmOptions] = fetchMock.mock.calls[3];
+    expect(String(confirmUrl)).toBe('http://localhost:8080/api/auth/email-verification/confirm');
+    expect(new Headers(confirmOptions?.headers).get('X-XSRF-TOKEN')).toBe('csrf-value');
+    expect(JSON.parse(String(confirmOptions?.body))).toEqual({
+      token: 'one-time-token',
+    });
+  });
+
   it('fetches a CSRF token before changing a world and sends it with the bearer token', async () => {
     fetchMock
       .mockResolvedValueOnce(csrfResponse())
@@ -89,7 +150,7 @@ describe('frontend API client', () => {
 
     const [statusUrl, statusOptions] = fetchMock.mock.calls[0];
     expect(String(statusUrl)).toBe('http://localhost:8080/api/worlds/world%2F1/simulation/status');
-    expect(statusOptions?.method).toBeUndefined();
+    expect(statusOptions?.method).toBe('GET');
     expect(new Headers(statusOptions?.headers).get('Authorization')).toBe('Bearer access-value');
 
     const [startUrl, startOptions] = fetchMock.mock.calls[2];
