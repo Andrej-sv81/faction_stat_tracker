@@ -74,4 +74,28 @@ class WorldSimulationSchedulerTest {
 
     assertFalse(scheduler.status("world-1", "user-1").running());
   }
+
+  @Test
+  void logoutStopsEveryScheduleOwnedByThatUser() {
+    when(worlds.get("world-2", "user-1")).thenReturn(mock(World.class));
+    when(worlds.get("world-3", "user-2")).thenReturn(mock(World.class));
+    scheduler.start("world-1", "user-1", new ApiDtos.SimulationControlRequest(5, 2));
+    scheduler.start("world-2", "user-1", new ApiDtos.SimulationControlRequest(10, 3));
+    scheduler.start("world-3", "user-2", new ApiDtos.SimulationControlRequest(15, 4));
+
+    scheduler.stopAllForOwner("user-1");
+
+    assertFalse(scheduler.status("world-1", "user-1").running());
+    assertFalse(scheduler.status("world-2", "user-1").running());
+    assertTrue(scheduler.status("world-3", "user-2").running());
+  }
+
+  @Test
+  void deletingAWorldStopsAndRemovesItsSchedule() {
+    scheduler.start("world-1", "user-1", new ApiDtos.SimulationControlRequest(5, 2));
+
+    scheduler.stopAndRemove("world-1", "user-1");
+
+    assertFalse(scheduler.status("world-1", "user-1").running());
+  }
 }

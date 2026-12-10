@@ -1,17 +1,109 @@
 @import "tailwindcss";
 
-@theme {
+@theme inline {
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-serif: "Cinzel", ui-serif, Georgia, serif;
+  --font-serif: "Cormorant Garamond", ui-serif, Georgia, serif;
+
+  --color-canvas: var(--bg-canvas);
+  --color-surface: var(--bg-surface);
+  --color-elevated: var(--bg-elevated);
+  --color-primary: var(--text-primary);
+  --color-secondary: var(--text-secondary);
+  --color-muted: var(--text-muted);
+  --color-line: var(--border-subtle);
+  --color-border-accent: var(--border-accent);
+  --color-accent-primary: var(--accent-primary);
+  --color-accent-primary-hover: var(--accent-primary-hover);
+  --color-accent-secondary: var(--accent-secondary);
+  --color-on-accent: var(--text-on-accent);
+  --color-success: var(--status-positive);
+  --color-danger: var(--status-negative);
+  --color-arcane: var(--status-arcane);
+
+  --color-slate-50: var(--text-primary);
+  --color-slate-100: var(--text-primary);
+  --color-slate-200: var(--text-primary);
+  --color-slate-300: var(--text-secondary);
+  --color-slate-400: var(--text-secondary);
+  --color-slate-500: var(--text-secondary);
+  --color-slate-600: var(--text-muted);
+  --color-slate-700: var(--border-subtle);
+  --color-slate-800: var(--border-subtle);
+  --color-slate-900: var(--bg-surface);
+  --color-slate-950: var(--bg-elevated);
+
+  --color-amber-100: var(--accent-secondary);
+  --color-amber-200: var(--accent-secondary);
+  --color-amber-300: var(--accent-secondary);
+  --color-amber-400: var(--accent-secondary);
+  --color-amber-500: var(--accent-secondary);
+  --color-amber-600: var(--accent-secondary);
+
+  --color-emerald-200: var(--status-positive);
+  --color-emerald-300: var(--status-positive);
+  --color-emerald-400: var(--status-positive);
+  --color-emerald-500: var(--status-positive);
+  --color-rose-200: var(--status-negative);
+  --color-rose-300: var(--status-negative);
+  --color-rose-500: var(--status-negative);
+  --color-violet-100: var(--status-arcane);
+  --color-violet-200: var(--status-arcane);
+  --color-violet-300: var(--status-arcane);
+  --color-violet-400: var(--status-arcane);
+  --color-violet-500: var(--status-arcane);
+  --color-violet-700: var(--status-arcane);
+  --color-amber-950: var(--border-accent);
+  --color-black: var(--overlay-ink);
 }
 
 :root {
+  --bg-canvas: #111013;
+  --bg-surface: #1a181d;
+  --bg-elevated: #242129;
+  --border-subtle: #2e2a35;
+  --border-accent: #78613e;
+  --text-primary: #ede7dc;
+  --text-secondary: #9e9589;
+  --text-muted: #635b52;
+  --accent-primary: #c84b31;
+  --accent-primary-hover: #dc6148;
+  --accent-secondary: #d4af37;
+  --text-on-accent: #fbf8f1;
+  --status-positive: #72c491;
+  --status-negative: #ed806f;
+  --status-arcane: #b9a1e5;
+  --overlay-ink: #000000;
+  --scrollbar-thumb: #49434d;
+  --scrollbar-track: #111013;
+
   font-family: Inter, ui-sans-serif, system-ui, sans-serif;
-  color: #e2e8f0;
-  background: #0b0f19;
+  color: var(--text-primary);
+  background: var(--bg-canvas);
   color-scheme: dark;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
+}
+
+:root[data-theme='light'] {
+  --bg-canvas: #f4efe6;
+  --bg-surface: #fbf8f1;
+  --bg-elevated: #eae2d3;
+  --border-subtle: #d6cbb8;
+  --border-accent: #9a7b4f;
+  --text-primary: #1e1b18;
+  --text-secondary: #574e44;
+  --text-muted: #8c8070;
+  --accent-primary: #8c2d19;
+  --accent-primary-hover: #742414;
+  --accent-secondary: #9a7426;
+  --text-on-accent: #fbf8f1;
+  --status-positive: #1f7650;
+  --status-negative: #a52f27;
+  --status-arcane: #65439b;
+  --overlay-ink: #000000;
+  --scrollbar-thumb: #b5a791;
+  --scrollbar-track: #f4efe6;
+  color-scheme: light;
 }
 
 * {
@@ -22,7 +114,8 @@ body {
   min-width: 320px;
   min-height: 100dvh;
   margin: 0;
-  background: #0b0f19;
+  color: var(--text-primary);
+  background: var(--bg-canvas);
 }
 
 button,
@@ -33,11 +126,35 @@ textarea {
 }
 
 ::selection {
-  color: #0b0f19;
-  background: #fbbf24;
+  color: var(--text-on-accent);
+  background: var(--accent-primary);
 }
 
 * {
-  scrollbar-color: #334155 #0b0f19;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   scrollbar-width: thin;
+}
+
+.auth-story-panel {
+  background:
+    radial-gradient(
+      ellipse at 25% 15%,
+      color-mix(in srgb, var(--accent-secondary) 18%, transparent),
+      transparent 44%
+    ),
+    linear-gradient(
+      145deg,
+      color-mix(in srgb, var(--bg-elevated) 78%, transparent),
+      var(--bg-canvas) 90%
+    );
+}
+
+.faction-banner {
+  background:
+    radial-gradient(
+      ellipse at 20% 20%,
+      color-mix(in srgb, var(--accent-secondary) 20%, transparent),
+      transparent 60%
+    ),
+    linear-gradient(120deg, var(--bg-elevated), var(--bg-canvas));
 }

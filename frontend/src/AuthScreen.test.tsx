@@ -7,6 +7,7 @@ describe('registration form', () => {
     const markup = renderToStaticMarkup(
       <AuthScreen
         initialMode="register"
+        onAuthActionComplete={() => undefined}
         onAuthenticated={() => undefined}
         resetToken=""
         verificationToken=""
@@ -23,6 +24,7 @@ describe('registration form', () => {
     const markup = renderToStaticMarkup(
       <AuthScreen
         initialMode="login"
+        onAuthActionComplete={() => undefined}
         onAuthenticated={() => undefined}
         resetToken=""
         verificationToken=""

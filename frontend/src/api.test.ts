@@ -168,6 +168,36 @@ describe('frontend API client', () => {
     expect(new Headers(stopOptions?.headers).get('X-XSRF-TOKEN')).toBe('csrf-value');
   });
 
+  it('updates and deletes a world using its encoded ID and CSRF protection', async () => {
+    const updatedWorld = { id: 'world/1', name: 'Ashen Marches', description: 'A new age' };
+    fetchMock
+      .mockResolvedValueOnce(csrfResponse())
+      .mockResolvedValueOnce(jsonResponse(updatedWorld))
+      .mockResolvedValueOnce(csrfResponse())
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+    await expect(
+      api.updateWorld('world/1', 'Ashen Marches', 'A new age', 'access-value'),
+    ).resolves.toEqual(updatedWorld);
+    await expect(api.deleteWorld('world/1', 'access-value')).resolves.toBeUndefined();
+
+    const [updateUrl, updateOptions] = fetchMock.mock.calls[1];
+    expect(String(updateUrl)).toBe('http://localhost:8080/api/worlds/world%2F1');
+    expect(updateOptions?.method).toBe('PUT');
+    expect(new Headers(updateOptions?.headers).get('Authorization')).toBe('Bearer access-value');
+    expect(new Headers(updateOptions?.headers).get('X-XSRF-TOKEN')).toBe('csrf-value');
+    expect(JSON.parse(String(updateOptions?.body))).toEqual({
+      name: 'Ashen Marches',
+      description: 'A new age',
+    });
+
+    const [deleteUrl, deleteOptions] = fetchMock.mock.calls[3];
+    expect(String(deleteUrl)).toBe('http://localhost:8080/api/worlds/world%2F1');
+    expect(deleteOptions?.method).toBe('DELETE');
+    expect(new Headers(deleteOptions?.headers).get('Authorization')).toBe('Bearer access-value');
+    expect(new Headers(deleteOptions?.headers).get('X-XSRF-TOKEN')).toBe('csrf-value');
+  });
+
   it('accepts the bodyless 202 response from a password recovery request', async () => {
     fetchMock
       .mockResolvedValueOnce(csrfResponse())

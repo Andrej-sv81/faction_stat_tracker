@@ -12,6 +12,10 @@ The UI is at http://localhost:5173 and the API at http://localhost:8080. Docker 
 
 Register an account, create a world, then run simulations. `GET /api/worlds/{id}/export` provides a JSON snapshot suitable for backups/import pipelines. The API validates request payloads and returns consistent JSON errors.
 
+World names and descriptions can be edited from the selected-world panel. Deleting a world also deletes its factions, events, and chronicle entries, and stops its scheduled simulation.
+
+Use **Settings → Appearance** to switch between the parchment light and obsidian dark themes. The selection is saved in this browser; shared palette tokens are defined in `frontend/src/index.css`.
+
 ### World event types
 
 Event types are stored in the `event_types` table and seeded from `backend/src/main/resources/faction_event_categories.csv` when the API starts. Existing catalog entries are not overwritten by startup seeding. `GET /api/event-types` returns the enabled types and their metadata. Event requests send only the stable `type` code; the event's category/domain is derived from that catalog entry. Targeting is inferred from faction IDs: no target IDs applies the event to every faction, one ID targets one faction, and two distinct IDs target both factions. Random simulation chooses an enabled catalog type, and imported events must reference an enabled type code.
@@ -22,7 +26,7 @@ Faction and event responses include a `version`. Include that value in faction a
 
 ### Dashboard periodic simulation
 
-The dashboard's periodic simulation controls start one scheduled random turn for the selected world. Choose an interval from 1 to 1440 minutes and a severity from 1 to 5; the first turn runs after the selected interval. The dashboard refreshes the world snapshot while the schedule is active so generated events appear in the chronicle. Stop the schedule from the same controls; a turn already in progress may still finish.
+The dashboard's periodic simulation controls start one scheduled random turn for the selected world. Choose an interval from 1 to 1440 minutes and a severity from 1 to 5; the first turn runs after the selected interval. The dashboard refreshes the world snapshot while the schedule is active so generated events appear in the chronicle. Stop the schedule from the same controls or sign out to stop all schedules owned by that user; a turn already in progress may still finish.
 
 Schedules run in the Java API process, are scoped to the authenticated owner and world, and are not persisted. They stop if the API restarts, and a multi-instance deployment runs schedules only in the instance that received the start request. Users can run schedules independently for worlds they own.
 

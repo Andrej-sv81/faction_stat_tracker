@@ -75,8 +75,8 @@ public class AuthService {
     return createResult(rotation.user(), rotation.rawToken());
   }
 
-  public void logout(String rawRefreshToken) {
-    refreshTokens.revoke(rawRefreshToken);
+  public String logout(String rawRefreshToken) {
+    return refreshTokens.revoke(rawRefreshToken);
   }
 
   private AuthResult createResult(AppUser user) {

@@ -6,6 +6,7 @@ import com.dnd.simulator.service.AuthService;
 import com.dnd.simulator.service.AuthenticationThrottleService;
 import com.dnd.simulator.service.EmailVerificationService;
 import com.dnd.simulator.service.PasswordResetService;
+import com.dnd.simulator.service.WorldSimulationScheduler;
 import jakarta.validation.Valid;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Duration;
@@ -27,12 +28,14 @@ public class AuthController {
   private final String cookieSameSite;
   private final long refreshExpirationMs;
   private final AuthenticationThrottleService authenticationThrottle;
+  private final WorldSimulationScheduler simulationScheduler;
 
   public AuthController(
       AuthService service,
       PasswordResetService passwordResetService,
       EmailVerificationService emailVerificationService,
       AuthenticationThrottleService authenticationThrottle,
+      WorldSimulationScheduler simulationScheduler,
       @Value("${app.cookie-secure:false}") boolean cookieSecure,
       @Value("${app.cookie-same-site:Strict}") String cookieSameSite,
       @Value("${app.refresh-expiration-ms:1209600000}") long refreshExpirationMs) {
@@ -40,6 +43,7 @@ public class AuthController {
     this.passwordResetService = passwordResetService;
     this.emailVerificationService = emailVerificationService;
     this.authenticationThrottle = authenticationThrottle;
+    this.simulationScheduler = simulationScheduler;
     this.cookieSecure = cookieSecure;
     this.cookieSameSite = cookieSameSite;
     this.refreshExpirationMs = refreshExpirationMs;
@@ -135,7 +139,10 @@ public class AuthController {
   @PostMapping("/logout")
   public ResponseEntity<Void> logout(
       @CookieValue(name = REFRESH_COOKIE, required = false) String refreshToken) {
-    service.logout(refreshToken);
+    String userId = service.logout(refreshToken);
+    if (userId != null) {
+      simulationScheduler.stopAllForOwner(userId);
+    }
     ResponseCookie expiredCookie =
         ResponseCookie.from(REFRESH_COOKIE, "")
             .httpOnly(true)

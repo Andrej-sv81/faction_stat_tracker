@@ -193,6 +193,17 @@ export const api = {
       body: { name, description },
       token,
     }),
+  updateWorld: (worldId: string, name: string, description: string, token: string) =>
+    request<World>(`/api/worlds/${encodeURIComponent(worldId)}`, {
+      method: 'PUT',
+      body: { name, description },
+      token,
+    }),
+  deleteWorld: (worldId: string, token: string) =>
+    request<void>(`/api/worlds/${encodeURIComponent(worldId)}`, {
+      method: 'DELETE',
+      token,
+    }),
   createFaction: (
     worldId: string,
     faction: {

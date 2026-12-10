@@ -65,11 +65,22 @@ public class WorldSimulationScheduler {
     if (job == null) {
       return stoppedStatus(DEFAULT_INTERVAL_MINUTES, DEFAULT_SEVERITY, null);
     }
-    if (job.future != null) {
-      job.future.cancel(false);
-      job.future = null;
-    }
+    job.stop();
     return job.status();
+  }
+
+  public synchronized void stopAllForOwner(String ownerId) {
+    jobs.values().stream()
+        .filter(job -> job.ownerId.equals(ownerId))
+        .forEach(SimulationJob::stop);
+  }
+
+  public synchronized void stopAndRemove(String worldId, String ownerId) {
+    worlds.get(worldId, ownerId);
+    SimulationJob job = jobs.remove(worldId);
+    if (job != null) {
+      job.stop();
+    }
   }
 
   public synchronized ApiDtos.SimulationStatusResponse status(String worldId, String ownerId) {
@@ -131,6 +142,13 @@ public class WorldSimulationScheduler {
 
     private boolean isRunning() {
       return future != null && !future.isDone();
+    }
+
+    private void stop() {
+      if (future != null) {
+        future.cancel(false);
+        future = null;
+      }
     }
 
     private ApiDtos.SimulationStatusResponse status() {

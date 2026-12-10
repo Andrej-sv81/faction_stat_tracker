@@ -72,6 +72,22 @@ public class WorldController {
         .body(worlds.create(request, userId(authentication)));
   }
 
+  @PutMapping("/{id}")
+  public ResponseEntity<Object> update(
+      @PathVariable String id,
+      @Valid @RequestBody ApiDtos.WorldRequest request,
+      Authentication authentication) {
+    return ResponseEntity.ok(worlds.update(id, request, userId(authentication)));
+  }
+
+  @DeleteMapping("/{id}")
+  public ResponseEntity<Void> delete(
+      @PathVariable String id, Authentication authentication) {
+    simulationScheduler.stopAndRemove(id, userId(authentication));
+    worlds.delete(id, userId(authentication));
+    return ResponseEntity.noContent().build();
+  }
+
   @GetMapping("/{id}")
   public ResponseEntity<Object> data(
       @PathVariable String id, Authentication authentication) {

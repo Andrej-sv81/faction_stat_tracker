@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import AuthScreen from './AuthScreen';
 import { api, ApiError, TokenPair } from './api';
 import Dashboard from './Dashboard';
+import { loadPreferences, type ThemeMode } from './preferences';
 import SettingsPage from './SettingsPage';
 
 interface Session extends TokenPair {
@@ -20,18 +21,32 @@ function getActionToken(): string {
 }
 
 export default function App() {
-  const isResetRoute = window.location.pathname.endsWith('/reset-password');
-  const isVerifyRoute = window.location.pathname.endsWith('/verify-email');
+  const [authPath, setAuthPath] = useState(window.location.pathname);
+  const isResetRoute = authPath.endsWith('/reset-password');
+  const isVerifyRoute = authPath.endsWith('/verify-email');
   const isAuthActionRoute = isResetRoute || isVerifyRoute;
+  const [skipSessionRestore] = useState(() => isAuthActionRoute);
   const [session, setSession] = useState<Session | null>(null);
+  const [theme, setTheme] = useState<ThemeMode>(() => loadPreferences().theme);
+  const [worldNavbarTarget, setWorldNavbarTarget] = useState<HTMLDivElement | null>(null);
   const [booting, setBooting] = useState(!isAuthActionRoute);
   const [bootError, setBootError] = useState('');
   const [authNotice, setAuthNotice] = useState('');
   const [screen, setScreen] = useState<Screen>('dashboard');
   const [logoutBusy, setLogoutBusy] = useState(false);
 
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    const canvasColor = getComputedStyle(document.documentElement)
+      .getPropertyValue('--bg-canvas')
+      .trim();
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute('content', canvasColor);
+  }, [theme]);
+
   useEffect(() => {
-    if (isAuthActionRoute) return;
+    if (skipSessionRestore) return;
     let active = true;
     api
       .refresh()
@@ -54,7 +69,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [isAuthActionRoute]);
+  }, [skipSessionRestore]);
 
   useEffect(() => {
     if (!session) return;
@@ -85,6 +100,7 @@ export default function App() {
     try {
       await api.logout(session.accessToken);
       window.history.replaceState(null, '', '/');
+      setAuthPath('/');
       setSession(null);
       setAuthNotice('You have signed out.');
     } catch (reason) {
@@ -96,9 +112,9 @@ export default function App() {
 
   if (booting) {
     return (
-      <main className="grid h-[100dvh] place-items-center bg-[#090d16] text-sm text-slate-400">
+      <main className="grid h-[100dvh] place-items-center bg-canvas text-sm text-slate-400">
         <div className="text-center">
-          <span className="mx-auto mb-4 grid h-12 w-12 animate-pulse place-items-center rounded-2xl border border-amber-400/20 bg-amber-400/5 font-serif text-xl text-amber-300">
+          <span className="mx-auto mb-4 grid h-12 w-12 animate-pulse place-items-center rounded-2xl border border-border-accent/20 bg-amber-400/5 font-serif text-xl text-amber-300">
             F
           </span>
           Restoring your chronicle…
@@ -128,6 +144,10 @@ export default function App() {
           }
           notice={authNotice}
           onAuthenticated={handleAuthenticated}
+          onAuthActionComplete={() => {
+            window.history.replaceState(null, '', '/');
+            setAuthPath('/');
+          }}
           resetToken={isResetRoute ? getActionToken() : ''}
           verificationToken={isVerifyRoute ? getActionToken() : ''}
         />
@@ -136,22 +156,28 @@ export default function App() {
   }
 
   return (
-    <div className="flex h-[100dvh] min-h-0 flex-col overflow-hidden bg-[#090d16] text-slate-100">
-      <header className="z-10 flex min-h-16 flex-none items-center justify-between gap-3 border-b border-slate-800/90 bg-slate-950/85 px-3 backdrop-blur-xl sm:px-6">
+    <div className="flex h-[100dvh] min-h-0 flex-col overflow-hidden bg-canvas text-slate-100">
+      <header className="z-10 flex min-h-16 flex-none flex-wrap items-center justify-between gap-3 border-b border-slate-800/90 bg-slate-900/85 px-3 py-2 backdrop-blur-xl sm:px-6">
         <div className="flex min-w-0 items-center gap-2.5">
-          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-amber-400/25 bg-amber-400/5 font-serif text-lg text-amber-300">
+          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-border-accent/25 bg-amber-400/5 font-serif text-lg text-amber-300">
             F
           </span>
           <span className="hidden truncate font-serif text-sm tracking-wide text-amber-100 sm:block">
             Faction Chronicle
           </span>
         </div>
+        <div
+          className={`order-3 w-full min-w-0 md:order-none md:mx-4 md:w-auto md:flex-1 ${
+            screen === 'dashboard' ? 'flex justify-center' : 'hidden'
+          }`}
+          ref={setWorldNavbarTarget}
+        />
         <nav aria-label="Main navigation" className="flex items-center gap-1.5">
           <button
             aria-pressed={screen === 'dashboard'}
             className={`rounded-lg px-2.5 py-2 text-xs font-semibold transition sm:px-3 ${
               screen === 'dashboard'
-                ? 'bg-slate-800 text-amber-200'
+                ? 'bg-accent-primary/10 text-accent-primary'
                 : 'text-slate-500 hover:bg-slate-900 hover:text-slate-200'
             }`}
             onClick={() => setScreen('dashboard')}
@@ -164,7 +190,7 @@ export default function App() {
             aria-pressed={screen === 'settings'}
             className={`rounded-lg px-2.5 py-2 text-xs font-semibold transition sm:px-3 ${
               screen === 'settings'
-                ? 'bg-slate-800 text-amber-200'
+                ? 'bg-accent-primary/10 text-accent-primary'
                 : 'text-slate-500 hover:bg-slate-900 hover:text-slate-200'
             }`}
             onClick={() => setScreen('settings')}
@@ -195,9 +221,9 @@ export default function App() {
 
       <main className="min-h-0 flex-1 overflow-hidden p-3 sm:p-5">
         {screen === 'dashboard' ? (
-          <Dashboard token={session.accessToken} />
+          <Dashboard navbarTarget={worldNavbarTarget} token={session.accessToken} />
         ) : (
-          <SettingsPage email={session.email} />
+          <SettingsPage email={session.email} onThemeChange={setTheme} />
         )}
       </main>
       <div className="pointer-events-none fixed bottom-[-10rem] left-1/3 h-72 w-72 rounded-full bg-amber-600/5 blur-3xl" />

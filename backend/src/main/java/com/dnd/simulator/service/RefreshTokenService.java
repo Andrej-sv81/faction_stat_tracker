@@ -55,18 +55,19 @@ public class RefreshTokenService {
   }
 
   @Transactional
-  public void revoke(String rawToken) {
+  public String revoke(String rawToken) {
     if (rawToken == null || rawToken.isBlank()) {
-      return;
+      return null;
     }
     RefreshToken token =
         refreshTokens
             .findByTokenHash(hash(rawToken))
             .orElse(null);
     if (token == null) {
-      return;
+      return null;
     }
     revokeFamily(token.getFamilyId(), Instant.now());
+    return token.getUser().getId();
   }
 
   @Transactional
