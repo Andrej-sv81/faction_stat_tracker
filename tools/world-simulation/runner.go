@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math/rand"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -18,12 +17,10 @@ import (
 )
 
 const (
-	minimumSeverity    = 1
-	maximumSeverity    = 5
-	minimumInterval    = time.Minute
-	maximumInterval    = 24 * time.Hour
-	maximumStatValue   = 100
-	fullImpactHeadroom = 50
+	minimumInterval = time.Minute
+	maximumInterval = 24 * time.Hour
+	minimumSeverity = 1
+	maximumSeverity = 5
 )
 
 type APIClient struct {
@@ -45,93 +42,9 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("backend returned HTTP %d: %s", e.StatusCode, e.Message)
 }
 
-type Faction struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Power     int    `json:"power"`
-	Wealth    int    `json:"wealth"`
-	Manpower  int    `json:"manpower"`
-	Influence int    `json:"influence"`
-	Territory int    `json:"territory"`
-}
-
-type EventType struct {
-	Code        string `json:"code"`
-	Name        string `json:"name"`
-	Domain      string `json:"domain"`
-	Description string `json:"description"`
-}
-
-type WorldData struct {
-	Factions []Faction `json:"factions"`
-}
-
 type csrfResponse struct {
 	HeaderName string `json:"headerName"`
 	Token      string `json:"token"`
-}
-
-type EventRequest struct {
-	Title               string  `json:"title"`
-	Type                string  `json:"type"`
-	TargetFactionID     string  `json:"targetFactionId"`
-	SecondTargetFaction *string `json:"secondTargetFactionId,omitempty"`
-	PowerDelta          int     `json:"powerDelta"`
-	WealthDelta         int     `json:"wealthDelta"`
-	ManpowerDelta       int     `json:"manpowerDelta"`
-	InfluenceDelta      int     `json:"influenceDelta"`
-	TerritoryDelta      int     `json:"territoryDelta"`
-	Details             string  `json:"details"`
-	Severity            int     `json:"severity"`
-}
-
-type statDeltas struct {
-	power     int
-	wealth    int
-	manpower  int
-	influence int
-	territory int
-}
-
-type impactProfile struct {
-	power     int
-	wealth    int
-	manpower  int
-	influence int
-	territory int
-}
-
-var eventImpactProfiles = map[string]impactProfile{
-	"CHANGE_OF_LEADERSHIP":   {power: -1, influence: -1},
-	"ALLIANCE":               {manpower: 1, influence: 1},
-	"BETRAYAL":               {power: -1, influence: -1},
-	"DIPLOMATIC_INCIDENT":    {wealth: -1, influence: -1},
-	"ANNEXATION":             {wealth: -1, manpower: 1, territory: 1},
-	"SCHISM":                 {manpower: -1, influence: -1},
-	"REBELLION":              {power: -1, wealth: -1, manpower: -1},
-	"CONFLICT":               {power: -1, wealth: -1, manpower: -1},
-	"ESPIONAGE":              {power: 1, wealth: -1, influence: 1},
-	"FORTIFICATION":          {power: 1, wealth: -1},
-	"PIRACY_OR_BANDITRY":     {wealth: -1, manpower: -1},
-	"MERCENARY_ACTION":       {power: 1, wealth: -1, manpower: 1},
-	"MONETARY_GAIN":          {wealth: 1},
-	"FINANCIAL_CRISIS":       {wealth: -1, influence: -1},
-	"CONTRACT":               {wealth: 1, influence: 1},
-	"RESOURCE_BOOM":          {wealth: 1, manpower: 1},
-	"SCARCITY":               {wealth: -1, manpower: -1},
-	"INFRASTRUCTURE_PROJECT": {power: 1, wealth: -1, territory: 1},
-	"DISCOVERY":              {influence: 1, territory: 1},
-	"ARCANE_ANOMALY":         {power: -1, territory: -1},
-	"INNOVATION":             {power: 1, wealth: 1},
-	"HERESY_OR_PROPHECY":     {power: -1, influence: 1},
-	"NATURAL_DISASTER":       {wealth: -1, manpower: -1, territory: -1},
-	"PLAGUE":                 {wealth: -1, manpower: -1},
-	"MIGRATION":              {wealth: 1, manpower: 1},
-	"CULTURAL_RENAISSANCE":   {wealth: 1, influence: 1},
-	"CRIME_WAVE":             {wealth: -1, influence: -1},
-	"MONSTER_INCURSION":      {power: -1, manpower: -1, territory: -1},
-	"DIVINE_INTERVENTION":    {power: 1, influence: 1},
-	"RELIC_AWAKENING":        {power: 1, wealth: -1, influence: 1},
 }
 
 type inputLine struct {
@@ -159,49 +72,33 @@ func (c *APIClient) SetToken(token string) {
 	c.token = token
 }
 
-func (c *APIClient) CreateRandomEvent(
-	ctx context.Context,
-	severity int,
-	random *rand.Rand,
-) (string, error) {
-	if severity < minimumSeverity || severity > maximumSeverity {
-		return "", fmt.Errorf("severity must be between %d and %d", minimumSeverity, maximumSeverity)
+func (c *APIClient) CreateRandomEvent(ctx context.Context, severity int) (string, error) {
+	if err := validateSeverity(severity); err != nil {
+		return "", err
 	}
-
 	worldPath := "/api/worlds/" + url.PathEscape(c.worldID)
-	var world WorldData
-	if err := c.request(ctx, http.MethodGet, worldPath, nil, &world); err != nil {
-		return "", err
-	}
-	if len(world.Factions) == 0 {
-		return "", errors.New("world has no factions to target")
-	}
-
-	var eventTypes []EventType
-	if err := c.request(ctx, http.MethodGet, "/api/event-types", nil, &eventTypes); err != nil {
-		return "", err
-	}
-	if len(eventTypes) == 0 {
-		return "", errors.New("no enabled event types are available")
-	}
-
-	event := generateRandomEvent(random, severity, world.Factions, eventTypes)
 	var result struct {
-		Title string `json:"title"`
+		EventCreated bool   `json:"eventCreated"`
+		Message      string `json:"message"`
 	}
 	if err := c.request(
 		ctx,
 		http.MethodPost,
-		worldPath+"/events",
-		event,
+		worldPath+"/simulate",
+		struct {
+			Severity int `json:"severity"`
+		}{Severity: severity},
 		&result,
 	); err != nil {
 		return "", err
 	}
-	if result.Title != "" {
-		return result.Title, nil
+	if result.Message == "" {
+		return "", errors.New("backend returned an empty simulation result")
 	}
-	return event.Title, nil
+	if !result.EventCreated {
+		return "", errors.New(result.Message)
+	}
+	return result.Message, nil
 }
 
 func (c *APIClient) request(
@@ -263,188 +160,14 @@ func (c *APIClient) request(
 	return nil
 }
 
-func generateRandomEvent(
-	random *rand.Rand,
-	severity int,
-	factions []Faction,
-	eventTypes []EventType,
-) EventRequest {
-	eventType := eventTypes[random.Intn(len(eventTypes))]
-	first := factions[random.Intn(len(factions))]
-	targets := []Faction{first}
-	if len(factions) > 1 && random.Intn(4) == 0 {
-		offset := 1 + random.Intn(len(factions)-1)
-		targets = append(targets, factions[(indexOfFaction(factions, first)+offset)%len(factions)])
-	}
-
-	profile := impactProfileFor(eventType, random)
-	magnitude := 1 + random.Intn(severity)
-	deltas := profile.scale(magnitude, targets)
-
-	names := make([]string, len(targets))
-	for index, faction := range targets {
-		names[index] = faction.Name
-	}
-	title := truncateRunes(eventType.Name+" — "+strings.Join(names, " and "), 120)
-	targetFactionID := first.ID
-	request := EventRequest{
-		Title:           title,
-		Type:            eventType.Code,
-		TargetFactionID: targetFactionID,
-		Details:         narrative(eventType, targets, deltas),
-		Severity:        severity,
-		PowerDelta:      deltas.power,
-		WealthDelta:     deltas.wealth,
-		ManpowerDelta:   deltas.manpower,
-		InfluenceDelta:  deltas.influence,
-		TerritoryDelta:  deltas.territory,
-	}
-	if len(targets) == 2 {
-		secondID := targets[1].ID
-		request.SecondTargetFaction = &secondID
-	}
-	return request
-}
-
-func impactProfileFor(eventType EventType, random *rand.Rand) impactProfile {
-	code := strings.ToUpper(strings.TrimSpace(eventType.Code))
-	if profile, exists := eventImpactProfiles[code]; exists {
-		if code == "MIGRATION" || code == "DIVINE_INTERVENTION" {
-			direction := 1
-			if random.Intn(2) == 0 {
-				direction = -1
-			}
-			return profile.multiply(direction)
-		}
-		return profile
-	}
-
-	domain := strings.ToLower(eventType.Domain)
-	switch {
-	case strings.Contains(domain, "warfare"), strings.Contains(domain, "threat"):
-		return impactProfile{wealth: -1, manpower: -1}
-	case strings.Contains(domain, "economy"):
-		return impactProfile{wealth: 1}
-	case strings.Contains(domain, "environment"):
-		return impactProfile{wealth: -1, manpower: -1}
-	case strings.Contains(domain, "knowledge"):
-		return impactProfile{power: 1, influence: 1}
-	default:
-		return impactProfile{influence: 1}
-	}
-}
-
-func (profile impactProfile) scale(magnitude int, targets []Faction) statDeltas {
-	return statDeltas{
-		power:     balanceImpactDelta(profile.power*magnitude, targets, func(f Faction) int { return f.Power }),
-		wealth:    balanceImpactDelta(profile.wealth*magnitude, targets, func(f Faction) int { return f.Wealth }),
-		manpower:  balanceImpactDelta(profile.manpower*magnitude, targets, func(f Faction) int { return f.Manpower }),
-		influence: balanceImpactDelta(profile.influence*magnitude, targets, func(f Faction) int { return f.Influence }),
-		territory: balanceImpactDelta(profile.territory*magnitude, targets, func(f Faction) int { return f.Territory }),
-	}
-}
-
-func balanceImpactDelta(delta int, targets []Faction, statValue func(Faction) int) int {
-	if delta == 0 || len(targets) == 0 {
-		return delta
-	}
-
-	total := 0
-	for _, target := range targets {
-		total += statValue(target)
-	}
-	averageValue := total / len(targets)
-	availableHeadroom := averageValue
-	if delta > 0 {
-		availableHeadroom = maximumStatValue - averageValue
-	}
-	if availableHeadroom >= fullImpactHeadroom {
-		return delta
-	}
-	if availableHeadroom <= 0 {
-		return 0
-	}
-
-	deltaMagnitude := delta
-	if deltaMagnitude < 0 {
-		deltaMagnitude = -deltaMagnitude
-	}
-	magnitude := (deltaMagnitude*availableHeadroom + fullImpactHeadroom - 1) / fullImpactHeadroom
-	if magnitude < 1 {
-		magnitude = 1
-	}
-	if delta < 0 {
-		return -magnitude
-	}
-	return magnitude
-}
-
-func (profile impactProfile) multiply(factor int) impactProfile {
-	return impactProfile{
-		power:     profile.power * factor,
-		wealth:    profile.wealth * factor,
-		manpower:  profile.manpower * factor,
-		influence: profile.influence * factor,
-		territory: profile.territory * factor,
-	}
-}
-
-func indexOfFaction(factions []Faction, target Faction) int {
-	for index, faction := range factions {
-		if faction.ID == target.ID {
-			return index
-		}
-	}
-	return 0
-}
-
-func narrative(eventType EventType, factions []Faction, deltas statDeltas) string {
-	impacts := make([]string, 0, 5)
-	for _, stat := range []struct {
-		name  string
-		value int
-	}{
-		{name: "Power", value: deltas.power},
-		{name: "Wealth", value: deltas.wealth},
-		{name: "Manpower", value: deltas.manpower},
-		{name: "Influence", value: deltas.influence},
-		{name: "Territory", value: deltas.territory},
-	} {
-		if stat.value == 0 {
-			continue
-		}
-		suffix := ""
-		if stat.name == "Territory" {
-			suffix = "%"
-		}
-		impacts = append(impacts, fmt.Sprintf("%s %+d%s", stat.name, stat.value, suffix))
-	}
-	impact := strings.Join(impacts, ", ")
-	if impact == "" {
-		impact = "No measurable stat change"
-	}
-	if len(factions) == 2 {
-		impact = "Both factions: " + impact
-	}
-	description := strings.TrimSpace(strings.TrimSuffix(eventType.Description, "."))
-	if eventType.Description == "" {
-		description = eventType.Name
-	}
-	return fmt.Sprintf("%s. Effects: %s.", description, impact)
-}
-
-func truncateRunes(value string, limit int) string {
-	runes := []rune(value)
-	if len(runes) <= limit {
-		return value
-	}
-	return string(runes[:limit])
-}
-
-func validateSettings(interval time.Duration, severity int) error {
+func validateInterval(interval time.Duration) error {
 	if interval < minimumInterval || interval > maximumInterval {
 		return fmt.Errorf("interval must be between 1 and 1440 minutes")
 	}
+	return nil
+}
+
+func validateSeverity(severity int) error {
 	if severity < minimumSeverity || severity > maximumSeverity {
 		return fmt.Errorf("severity must be between %d and %d", minimumSeverity, maximumSeverity)
 	}
@@ -459,7 +182,10 @@ func Run(
 	input io.Reader,
 	output io.Writer,
 ) error {
-	if err := validateSettings(interval, severity); err != nil {
+	if err := validateInterval(interval); err != nil {
+		return err
+	}
+	if err := validateSeverity(severity); err != nil {
 		return err
 	}
 
@@ -474,7 +200,6 @@ func Run(
 	}
 	var timerChannel <-chan time.Time
 	running := false
-	random := rand.New(rand.NewSource(time.Now().UnixNano()))
 
 	fmt.Fprintln(output, "Commands: play, pause, interval <minutes>, severity <1-5>, status, token <access-token>, quit")
 	for {
@@ -514,7 +239,7 @@ func Run(
 					continue
 				}
 				updated := time.Duration(minutes) * time.Minute
-				if err := validateSettings(updated, severity); err != nil {
+				if err := validateInterval(updated); err != nil {
 					fmt.Fprintln(output, err)
 					continue
 				}
@@ -529,18 +254,22 @@ func Run(
 					continue
 				}
 				updated, err := strconv.Atoi(parts[1])
-				if err != nil || updated < minimumSeverity || updated > maximumSeverity {
-					fmt.Fprintln(output, "Severity must be between 1 and 5.")
+				if err != nil {
+					fmt.Fprintln(output, "Severity must be a whole number from 1 to 5.")
+					continue
+				}
+				if err := validateSeverity(updated); err != nil {
+					fmt.Fprintln(output, err)
 					continue
 				}
 				severity = updated
-				fmt.Fprintf(output, "Severity set to %d.\n", severity)
+				fmt.Fprintf(output, "Severity set to %d×.\n", severity)
 			case "status":
 				state := "paused"
 				if running {
 					state = "playing"
 				}
-				fmt.Fprintf(output, "Status: %s; interval: %s; severity: %d.\n", state, interval, severity)
+				fmt.Fprintf(output, "Status: %s; interval: %s; severity: %d×.\n", state, interval, severity)
 			case "token":
 				if len(parts) != 2 {
 					fmt.Fprintln(output, "Usage: token <access-token>")
@@ -554,7 +283,7 @@ func Run(
 				fmt.Fprintln(output, "Unknown command.")
 			}
 		case <-timerChannel:
-			title, err := client.CreateRandomEvent(ctx, severity, random)
+			title, err := client.CreateRandomEvent(ctx, severity)
 			if err != nil {
 				fmt.Fprintf(output, "Event creation failed: %v\n", err)
 				var apiError *APIError

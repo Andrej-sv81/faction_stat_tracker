@@ -103,36 +103,11 @@ export default function SettingsPage({ email, onThemeChange }: SettingsPageProps
             </p>
           </div>
           <div className="divide-y divide-slate-800">
-            <label className="flex cursor-pointer items-center justify-between gap-5 py-4">
-              <span>
-                <span className="block text-sm font-medium text-slate-200">Faction card spacing</span>
-                <span className="mt-1 block text-xs text-slate-500">
-                  Compact cards leave more room for large faction rosters.
-                </span>
-              </span>
-              <select
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 outline-none focus:border-border-accent"
-                onChange={(event) =>
-                  update('cardDensity', event.target.value as Preferences['cardDensity'])
-                }
-                value={preferences.cardDensity}
-              >
-                <option value="comfortable">Comfortable</option>
-                <option value="compact">Compact</option>
-              </select>
-            </label>
-
             <PreferenceToggle
               checked={preferences.showFactionDescriptions}
               description="Show each faction's short lore excerpt on its card."
               label="Faction descriptions"
               onChange={(checked) => update('showFactionDescriptions', checked)}
-            />
-            <PreferenceToggle
-              checked={preferences.showPower}
-              description="Show the power stat bar on faction cards."
-              label="Power stat"
-              onChange={(checked) => update('showPower', checked)}
             />
             <label className="flex cursor-pointer items-center justify-between gap-5 py-4">
               <span>

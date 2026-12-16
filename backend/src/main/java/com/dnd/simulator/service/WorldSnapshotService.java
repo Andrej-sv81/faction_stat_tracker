@@ -44,7 +44,7 @@ public class WorldSnapshotService {
             world.getId(),
             new ApiDtos.FactionRequest(
                 faction.path("name").asText("Faction"),
-                faction.path("alignment").asText("Neutral"),
+                faction.path("alignment").asText("True Neutral"),
                 faction.path("power").asInt(50),
                 faction.path("wealth").asInt(50),
                 faction.path("manpower").asInt(50),

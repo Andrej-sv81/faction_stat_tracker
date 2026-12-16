@@ -145,7 +145,7 @@ describe('frontend API client', () => {
       .mockResolvedValueOnce(jsonResponse({ ...status, running: false }));
 
     await expect(api.simulationStatus('world/1', 'access-value')).resolves.toEqual(status);
-    await api.startSimulation('world/1', 5, 3, 'access-value');
+    await api.startSimulation('world/1', 5, 4, 'access-value');
     await api.stopSimulation('world/1', 'access-value');
 
     const [statusUrl, statusOptions] = fetchMock.mock.calls[0];
@@ -158,7 +158,7 @@ describe('frontend API client', () => {
     expect(startOptions?.method).toBe('POST');
     expect(JSON.parse(String(startOptions?.body))).toEqual({
       intervalMinutes: 5,
-      severity: 3,
+      severity: 4,
     });
     expect(new Headers(startOptions?.headers).get('X-XSRF-TOKEN')).toBe('csrf-value');
 
@@ -166,6 +166,43 @@ describe('frontend API client', () => {
     expect(String(stopUrl)).toBe('http://localhost:8080/api/worlds/world%2F1/simulation/stop');
     expect(stopOptions?.method).toBe('POST');
     expect(new Headers(stopOptions?.headers).get('X-XSRF-TOKEN')).toBe('csrf-value');
+  });
+
+  it('loads event categories and submits a category-triggered event with faction choices', async () => {
+    const categories = ['Warfare & Security'];
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(categories))
+      .mockResolvedValueOnce(csrfResponse())
+      .mockResolvedValueOnce(jsonResponse({ message: 'House Veyr' }));
+
+    await expect(api.eventCategories('world/1', 'access-value')).resolves.toEqual(categories);
+    await api.triggerEvent(
+      'world/1',
+      {
+        category: 'Warfare & Security',
+        targetFactionId: 'faction-1',
+        secondTargetFactionId: 'RANDOM',
+        severity: 2,
+      },
+      'access-value',
+    );
+
+    const [categoriesUrl, categoriesOptions] = fetchMock.mock.calls[0];
+    expect(String(categoriesUrl)).toBe(
+      'http://localhost:8080/api/worlds/world%2F1/event-categories',
+    );
+    expect(categoriesOptions?.method).toBe('GET');
+
+    const [eventUrl, eventOptions] = fetchMock.mock.calls[2];
+    expect(String(eventUrl)).toBe('http://localhost:8080/api/worlds/world%2F1/simulate');
+    expect(eventOptions?.method).toBe('POST');
+    expect(JSON.parse(String(eventOptions?.body))).toEqual({
+      category: 'Warfare & Security',
+      targetFactionId: 'faction-1',
+      secondTargetFactionId: 'RANDOM',
+      severity: 2,
+    });
+    expect(new Headers(eventOptions?.headers).get('X-XSRF-TOKEN')).toBe('csrf-value');
   });
 
   it('updates and deletes a world using its encoded ID and CSRF protection', async () => {
@@ -196,6 +233,139 @@ describe('frontend API client', () => {
     expect(deleteOptions?.method).toBe('DELETE');
     expect(new Headers(deleteOptions?.headers).get('Authorization')).toBe('Bearer access-value');
     expect(new Headers(deleteOptions?.headers).get('X-XSRF-TOKEN')).toBe('csrf-value');
+  });
+
+  it('creates a faction with an image using an authenticated multipart request', async () => {
+    const faction = {
+      name: 'House Veyr',
+      alignment: 'Lawful Neutral',
+      power: 50,
+      wealth: 50,
+      manpower: 50,
+      influence: 50,
+      territory: 10,
+      description: 'A border house',
+      imageUrl: '',
+    };
+    fetchMock
+      .mockResolvedValueOnce(csrfResponse())
+      .mockResolvedValueOnce(jsonResponse({ id: 'faction-1', ...faction }));
+
+    await api.createFactionWithImage(
+      'world/1',
+      faction,
+      new Blob(['RIFF----WEBP'], { type: 'image/webp' }),
+      'access-value',
+    );
+
+    const [url, options] = fetchMock.mock.calls[1];
+    const headers = new Headers(options?.headers);
+    const body = options?.body as FormData;
+    expect(String(url)).toBe('http://localhost:8080/api/worlds/world%2F1/factions/upload');
+    expect(options?.method).toBe('POST');
+    expect(headers.get('Authorization')).toBe('Bearer access-value');
+    expect(headers.get('X-XSRF-TOKEN')).toBe('csrf-value');
+    expect(headers.has('Content-Type')).toBe(false);
+    expect(JSON.parse(await (body.get('faction') as Blob).text())).toEqual(faction);
+    expect(body.get('image')).toBeInstanceOf(File);
+    expect((body.get('image') as File).type).toBe('image/webp');
+  });
+
+  it('updates faction fields with the version required for optimistic locking', async () => {
+    const faction = {
+      id: 'faction/1',
+      version: 4,
+      name: 'House Veyr',
+      alignment: 'Lawful Neutral',
+      power: 75,
+      wealth: 50,
+      manpower: 50,
+      influence: 50,
+      territory: 10,
+      description: 'A border house',
+      imageUrl: 'https://example.test/crest.webp',
+    };
+    fetchMock
+      .mockResolvedValueOnce(csrfResponse())
+      .mockResolvedValueOnce(jsonResponse(faction));
+
+    await expect(
+      api.updateFaction(
+        'world/1',
+        'faction/1',
+        {
+          ...faction,
+          imageUrl: faction.imageUrl,
+        },
+        'access-value',
+      ),
+    ).resolves.toEqual(faction);
+
+    const [url, options] = fetchMock.mock.calls[1];
+    expect(String(url)).toBe(
+      'http://localhost:8080/api/worlds/world%2F1/factions/faction%2F1',
+    );
+    expect(options?.method).toBe('PUT');
+    expect(new Headers(options?.headers).get('X-XSRF-TOKEN')).toBe('csrf-value');
+    expect(JSON.parse(String(options?.body))).toMatchObject({
+      version: 4,
+      name: 'House Veyr',
+      power: 75,
+    });
+  });
+
+  it('updates faction details and replaces the image using multipart data', async () => {
+    const faction = {
+      id: 'faction-1',
+      version: 5,
+      name: 'House Veyr',
+      alignment: 'Lawful Neutral',
+      power: 50,
+      wealth: 50,
+      manpower: 50,
+      influence: 50,
+      territory: 10,
+      description: 'A border house',
+      imageUrl: '/api/faction-images/new-image',
+    };
+    fetchMock
+      .mockResolvedValueOnce(csrfResponse())
+      .mockResolvedValueOnce(jsonResponse(faction));
+
+    await api.updateFactionWithImage(
+      'world-1',
+      'faction-1',
+      { ...faction, imageUrl: '', version: 4 },
+      new Blob(['RIFF----WEBP'], { type: 'image/webp' }),
+      'access-value',
+    );
+
+    const [url, options] = fetchMock.mock.calls[1];
+    const body = options?.body as FormData;
+    expect(String(url)).toBe(
+      'http://localhost:8080/api/worlds/world-1/factions/faction-1/upload',
+    );
+    expect(options?.method).toBe('PUT');
+    expect(new Headers(options?.headers).get('Content-Type')).toBeNull();
+    expect(JSON.parse(await (body.get('faction') as Blob).text())).toMatchObject({
+      version: 4,
+      imageUrl: '',
+    });
+    expect(body.get('image')).toBeInstanceOf(File);
+  });
+
+  it('fetches private faction images with the access token', async () => {
+    const image = new Blob(['webp-bytes'], { type: 'image/webp' });
+    fetchMock.mockResolvedValueOnce(new Response(image, { status: 200 }));
+
+    await expect(
+      api.factionImage('/api/faction-images/image-id', 'access-value'),
+    ).resolves.toBeInstanceOf(Blob);
+
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(String(url)).toBe('http://localhost:8080/api/faction-images/image-id');
+    expect(new Headers(options?.headers).get('Authorization')).toBe('Bearer access-value');
+    expect(new Headers(options?.headers).get('Accept')).toBe('image/webp');
   });
 
   it('accepts the bodyless 202 response from a password recovery request', async () => {

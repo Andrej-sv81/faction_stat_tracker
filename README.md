@@ -10,17 +10,23 @@ A pragmatic full-stack starter for evolving fantasy worlds. Spring Boot 3 / Java
 
 The UI is at http://localhost:5173 and the API at http://localhost:8080. Docker Compose runs the complete stack with `docker compose up --build`.
 
-Register an account, create a world, then run simulations. `GET /api/worlds/{id}/export` provides a JSON snapshot suitable for backups/import pipelines. The API validates request payloads and returns consistent JSON errors.
+Register an account, create a world, then run simulations. `GET /api/worlds/{id}/export` provides a JSON snapshot for world data; back up the `faction-uploads` volume separately to include uploaded images. The API validates request payloads and returns consistent JSON errors.
 
 World names and descriptions can be edited from the selected-world panel. Deleting a world also deletes its factions, events, and chronicle entries, and stops its scheduled simulation.
+
+Faction crests can be added as an image URL or uploaded from JPG, PNG, WebP, or GIF files. Uploads are optimized in the browser, saved in the persistent `faction-uploads` Docker volume, and referenced by path in PostgreSQL. Back up this volume alongside the database; it is retained when containers are recreated and removed only when explicitly deleting Compose volumes.
 
 Use **Settings → Appearance** to switch between the parchment light and obsidian dark themes. The selection is saved in this browser; shared palette tokens are defined in `frontend/src/index.css`.
 
 ### World event types
 
-Event types are stored in the `event_types` table and seeded from `backend/src/main/resources/faction_event_categories.csv` when the API starts. Existing catalog entries are not overwritten by startup seeding. `GET /api/event-types` returns the enabled types and their metadata. Event requests send only the stable `type` code; the event's category/domain is derived from that catalog entry. Targeting is inferred from faction IDs: no target IDs applies the event to every faction, one ID targets one faction, and two distinct IDs target both factions. Random simulation chooses an enabled catalog type, and imported events must reference an enabled type code.
+Event types are stored in the `event_types` table and seeded from `backend/src/main/resources/faction_event_categories.csv` when the API starts. Existing catalog entries are not overwritten by startup seeding. `GET /api/event-types` returns the enabled types and their metadata. Event requests send only the stable `type` code; the event's category/domain is derived from that catalog entry. Imported and manually authored events must reference an enabled type code.
 
-Generated random events use the selected type's impact profile instead of assigning a random sign to a random stat. For example, alliances improve manpower and influence, monetary gains increase wealth, and conflicts reduce manpower, wealth, and power. Ambiguous events such as migration can represent either an influx or an exodus. To keep generated turns gradual, their base magnitude is now a random value from 1 to the selected severity (1–5); effects are softened further as a stat approaches 0 or 100. Severity 3 therefore generates no more than 3 points per affected stat before boundary softening. This applies to dashboard random and periodic turns and to the Go runner; manually authored events continue to use their explicitly supplied deltas.
+### Event templates
+
+Generated events are loaded into the `event_templates` database table from `backend/src/main/resources/event_templates.csv` at API startup. The CSV is the source of truth: add or edit rows there, then rebuild/redeploy and restart the API to reload the catalog. Its columns are `category`, `faction_count`, `template`, and deltas for arcane power, manpower, wealth, political power, and territory. Categories must match the domains in `faction_event_categories.csv`; `faction_count` is `1` or `2`; use `{faction_1}` and, for two-faction entries, `{faction_2}` in the narrative. Deltas are signed changes, and each two-faction row applies the same five deltas to both factions. Stat values remain bounded by the existing faction-stat limits.
+
+The dashboard's **Trigger event** controls can select any category or Random, a specific or random first faction, an optional specific or random second faction, and a severity from 1 to 5 (default 3). The selected severity multiplies every template stat delta before it is applied to each participant. `GET /api/worlds/{id}/event-categories` returns the categories in the loaded template catalog. The template is selected from entries matching the chosen category and number of participants. Dashboard random turns, Java scheduled turns, and the Go runner all choose from the same eligible template catalog.
 
 Faction and event responses include a `version`. Include that value in faction and event `PUT` requests. Updates with a stale version return `409 Conflict`; reload the resource before retrying.
 
@@ -49,7 +55,7 @@ Example event request:
 
 ### Go world simulation runner
 
-The Go runner creates random events through the authenticated Java API, so faction changes and chronicle logs are persisted by the backend. It starts paused; use `play`, `pause`, `interval <minutes>`, and `severity <1-5>` in its console. Severity sets the maximum generated delta, with a value from 1 through that severity chosen per event; impacts are softened near stat boundaries. Manually submitted event deltas remain exact. The interval and play state live in the runner process and reset when it exits.
+The Go runner requests random turns from the authenticated Java API, so it uses the same database-backed event templates as dashboard and scheduled turns. It starts paused; use `play`, `pause`, `interval <minutes>`, `severity <1-5>`, and `status` in its console. The interval, severity, and play state live in the runner process and reset when it exits.
 
 ```powershell
 cd tools\world-simulation
@@ -57,7 +63,7 @@ $env:FACTION_STAT_TRACKER_TOKEN = "<access-token>"
 go run . -world <world-id> -interval-minutes 5 -severity 3
 ```
 
-The runner supports intervals from 1 to 1440 minutes and requires an access token with permission to read and update the selected world.
+The runner supports intervals from 1 to 1440 minutes, severity multipliers from 1 to 5, and requires an access token with permission to read and update the selected world.
 
 ### Password reset
 

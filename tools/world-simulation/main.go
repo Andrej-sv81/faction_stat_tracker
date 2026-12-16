@@ -15,7 +15,7 @@ func main() {
 	worldID := flag.String("world", "", "World ID to simulate")
 	token := flag.String("token", os.Getenv("FACTION_STAT_TRACKER_TOKEN"), "Bearer access token")
 	intervalMinutes := flag.Int("interval-minutes", 5, "Minutes between events (1-1440)")
-	severity := flag.Int("severity", 3, "Event severity (1-5)")
+	severity := flag.Int("severity", 3, "Event stat-change multiplier (1-5)")
 	flag.Parse()
 
 	if *worldID == "" {
@@ -27,7 +27,11 @@ func main() {
 		os.Exit(2)
 	}
 	interval := time.Duration(*intervalMinutes) * time.Minute
-	if err := validateSettings(interval, *severity); err != nil {
+	if err := validateInterval(interval); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	if err := validateSeverity(*severity); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}

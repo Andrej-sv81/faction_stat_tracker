@@ -47,8 +47,7 @@ public class WorldSimulationScheduler {
       return current.status();
     }
 
-    SimulationJob job =
-        new SimulationJob(ownerId, request.intervalMinutes(), request.severity());
+    SimulationJob job = new SimulationJob(ownerId, request.intervalMinutes(), request.severity());
     job.future =
         executor.scheduleWithFixedDelay(
             () -> runTurn(worldId, job),

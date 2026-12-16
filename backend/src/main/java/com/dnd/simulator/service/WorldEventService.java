@@ -102,9 +102,10 @@ public class WorldEventService {
     World world = targets.isEmpty() ? event.getWorld() : targets.get(0).getWorld();
     String changes =
         String.format(
-            "Wealth %+d, Manpower %+d, Influence %+d, Territory %+d%%",
-            request.wealthDelta(),
+            "Arcane power %+d, Manpower %+d, Wealth %+d, Political power %+d, Territory %+d%%",
+            request.powerDelta(),
             request.manpowerDelta(),
+            request.wealthDelta(),
             request.influenceDelta(),
             request.territoryDelta());
     logs.save(new SimulationLog(event.getTitle() + " — " + changes, world));

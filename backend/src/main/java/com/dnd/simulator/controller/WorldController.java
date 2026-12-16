@@ -25,7 +25,9 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 @RestController
 @RequestMapping("/api/worlds")
@@ -103,6 +105,16 @@ public class WorldController {
         .body(factions.createFaction(id, request, userId(authentication)));
   }
 
+  @PostMapping(value = "/{id}/factions/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+  public ResponseEntity<Object> factionWithImage(
+      @PathVariable String id,
+      @Valid @RequestPart("faction") ApiDtos.FactionRequest request,
+      @RequestPart("image") MultipartFile image,
+      Authentication authentication) {
+    return ResponseEntity.status(HttpStatus.CREATED)
+        .body(factions.createFactionWithImage(id, request, image, userId(authentication)));
+  }
+
   @PutMapping("/{id}/factions/{factionId}")
   public ResponseEntity<Object> updateFaction(
       @PathVariable String id,
@@ -111,6 +123,19 @@ public class WorldController {
       Authentication authentication) {
     return ResponseEntity.ok(
         factions.updateFaction(id, factionId, request, userId(authentication)));
+  }
+
+  @PutMapping(
+      value = "/{id}/factions/{factionId}/upload",
+      consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+  public ResponseEntity<Object> updateFactionWithImage(
+      @PathVariable String id,
+      @PathVariable String factionId,
+      @Valid @RequestPart("faction") ApiDtos.FactionRequest request,
+      @RequestPart("image") MultipartFile image,
+      Authentication authentication) {
+    return ResponseEntity.ok(
+        factions.updateFactionWithImage(id, factionId, request, image, userId(authentication)));
   }
 
   @DeleteMapping("/{id}/factions/{factionId}")
@@ -153,8 +178,24 @@ public class WorldController {
   @PostMapping("/{id}/simulate")
   public ResponseEntity<Object> simulate(
       @PathVariable String id,
+      @Valid @RequestBody(required = false) ApiDtos.EventTriggerRequest request,
       Authentication authentication) {
-    return ResponseEntity.ok(simulations.simulate(id, userId(authentication)));
+    if (request == null
+        || ((request.category() == null || request.category().isBlank())
+            && (request.targetFactionId() == null || request.targetFactionId().isBlank())
+            && (request.secondTargetFactionId() == null
+                || request.secondTargetFactionId().isBlank()))) {
+      int severity = request == null || request.severity() == null ? 3 : request.severity();
+      return ResponseEntity.ok(simulations.simulate(id, userId(authentication), severity));
+    }
+    return ResponseEntity.ok(
+        simulations.triggerEvent(id, userId(authentication), request));
+  }
+
+  @GetMapping("/{id}/event-categories")
+  public ResponseEntity<List<String>> eventCategories(
+      @PathVariable String id, Authentication authentication) {
+    return ResponseEntity.ok(simulations.categories(id, userId(authentication)));
   }
 
   @PostMapping("/{id}/simulation/start")

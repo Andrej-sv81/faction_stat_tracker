@@ -25,6 +25,22 @@ export interface Faction {
   description: string | null;
 }
 
+export interface FactionCreateRequest {
+  name: string;
+  alignment: string;
+  power: number;
+  wealth: number;
+  manpower: number;
+  influence: number;
+  territory: number;
+  description: string;
+  imageUrl: string;
+}
+
+export interface FactionUpdateRequest extends FactionCreateRequest {
+  version: number;
+}
+
 export interface WorldEvent {
   id: string;
   version: number;
@@ -61,6 +77,13 @@ export interface SimulationStatus {
   intervalMinutes: number;
   severity: number;
   lastError: string | null;
+}
+
+export interface EventTriggerRequest {
+  category: string;
+  targetFactionId: string | null;
+  secondTargetFactionId: string | null;
+  severity: number;
 }
 
 interface CsrfResponse {
@@ -106,7 +129,8 @@ async function request<T>(
 ): Promise<T> {
   const method = options.method ?? 'GET';
   const headers = new Headers({ Accept: 'application/json' });
-  if (options.body !== undefined) {
+  const isMultipart = options.body instanceof FormData;
+  if (options.body !== undefined && !isMultipart) {
     headers.set('Content-Type', 'application/json');
   }
   if (options.token) {
@@ -124,7 +148,12 @@ async function request<T>(
     method,
     headers,
     credentials: 'include',
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    body:
+      options.body === undefined
+        ? undefined
+        : options.body instanceof FormData
+          ? options.body
+          : JSON.stringify(options.body),
   });
 
   if (!response.ok) {
@@ -142,6 +171,27 @@ async function request<T>(
 
   if ([202, 204].includes(response.status)) return undefined as T;
   return (await response.json()) as T;
+}
+
+async function requestFactionImage(path: string, token: string): Promise<Blob> {
+  const response = await fetch(`${apiBaseUrl}${path}`, {
+    headers: {
+      Accept: 'image/webp',
+      Authorization: `Bearer ${token}`,
+    },
+    credentials: 'include',
+  });
+  if (!response.ok) {
+    let message = `Could not load faction image (${response.status}).`;
+    try {
+      const body = (await response.json()) as { error?: string };
+      if (body.error) message = body.error;
+    } catch {
+      // Some server errors have no JSON body.
+    }
+    throw new ApiError(message, response.status);
+  }
+  return response.blob();
 }
 
 export const api = {
@@ -204,29 +254,79 @@ export const api = {
       method: 'DELETE',
       token,
     }),
-  createFaction: (
-    worldId: string,
-    faction: {
-      name: string;
-      alignment: string;
-      power: number;
-      wealth: number;
-      manpower: number;
-      influence: number;
-      territory: number;
-      description: string;
-      imageUrl: string;
-    },
-    token: string,
-  ) =>
+  createFaction: (worldId: string, faction: FactionCreateRequest, token: string) =>
     request<Faction>(`/api/worlds/${encodeURIComponent(worldId)}/factions`, {
       method: 'POST',
       body: faction,
       token,
     }),
+  createFactionWithImage: (
+    worldId: string,
+    faction: FactionCreateRequest,
+    image: Blob,
+    token: string,
+  ) => {
+    const body = new FormData();
+    body.append('faction', new Blob([JSON.stringify(faction)], { type: 'application/json' }));
+    body.append('image', image, 'faction-crest.webp');
+    return request<Faction>(`/api/worlds/${encodeURIComponent(worldId)}/factions/upload`, {
+      method: 'POST',
+      body,
+      token,
+    });
+  },
+  updateFaction: (
+    worldId: string,
+    factionId: string,
+    faction: FactionUpdateRequest,
+    token: string,
+  ) =>
+    request<Faction>(
+      `/api/worlds/${encodeURIComponent(worldId)}/factions/${encodeURIComponent(factionId)}`,
+      {
+        method: 'PUT',
+        body: faction,
+        token,
+      },
+    ),
+  updateFactionWithImage: (
+    worldId: string,
+    factionId: string,
+    faction: FactionUpdateRequest,
+    image: Blob,
+    token: string,
+  ) => {
+    const body = new FormData();
+    body.append('faction', new Blob([JSON.stringify(faction)], { type: 'application/json' }));
+    body.append('image', image, 'faction-crest.webp');
+    return request<Faction>(
+      `/api/worlds/${encodeURIComponent(worldId)}/factions/${encodeURIComponent(factionId)}/upload`,
+      {
+        method: 'PUT',
+        body,
+        token,
+      },
+    );
+  },
+  factionImage: (imageUrl: string, token: string) => {
+    if (!imageUrl.startsWith('/api/faction-images/')) {
+      return Promise.reject(new ApiError('Invalid faction image path.', 400));
+    }
+    return requestFactionImage(imageUrl, token);
+  },
   simulate: (worldId: string, token: string) =>
     request<unknown>(`/api/worlds/${encodeURIComponent(worldId)}/simulate`, {
       method: 'POST',
+      token,
+    }),
+  triggerEvent: (worldId: string, trigger: EventTriggerRequest, token: string) =>
+    request<unknown>(`/api/worlds/${encodeURIComponent(worldId)}/simulate`, {
+      method: 'POST',
+      body: trigger,
+      token,
+    }),
+  eventCategories: (worldId: string, token: string) =>
+    request<string[]>(`/api/worlds/${encodeURIComponent(worldId)}/event-categories`, {
       token,
     }),
   simulationStatus: (worldId: string, token: string) =>

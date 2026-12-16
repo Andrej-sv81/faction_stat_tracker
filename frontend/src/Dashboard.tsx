@@ -1,16 +1,38 @@
-import { FormEvent, useCallback, useEffect, useMemo, useState, type DragEvent } from 'react';
+import {
+  FormEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+} from 'react';
 import { createPortal } from 'react-dom';
 import {
   api,
-  ApiError,
   Faction,
+  FactionCreateRequest,
+  FactionUpdateRequest,
   SimulationLog,
   SimulationStatus,
   WorldEvent,
   WorldSnapshot,
 } from './api';
+import {
+  isFactionEditDraftDirty,
+  makeFactionEditDraft,
+  type FactionEditDraft,
+} from './factionEdit';
+import { encodeFactionImage } from './factionImage';
 import { moveFaction, reconcileFactionOrder } from './factionOrder';
-import { loadPreferences } from './preferences';
+import {
+  compactFactionStatOptions,
+  getCompactFactionStat,
+  getFactionStats,
+  isCompactFactionStat,
+  type CompactFactionStat,
+} from './factionStats';
+import { loadPreferences, savePreferences, type Preferences } from './preferences';
 
 interface DashboardProps {
   navbarTarget: HTMLDivElement | null;
@@ -26,10 +48,31 @@ interface ChronicleEntry {
   deltas: Array<{ label: string; value: number; suffix?: string }>;
 }
 
+const dndAlignments = [
+  'Lawful Good',
+  'Neutral Good',
+  'Chaotic Good',
+  'Lawful Neutral',
+  'True Neutral',
+  'Chaotic Neutral',
+  'Lawful Evil',
+  'Neutral Evil',
+  'Chaotic Evil',
+];
+
 const panelClass =
   'rounded-2xl border border-slate-800/90 bg-slate-900/75 shadow-xl shadow-black/15 backdrop-blur-md';
 const inputClass =
   'mt-2 w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-sm text-slate-100 outline-none transition placeholder:text-slate-600 focus:border-border-accent focus:ring-2 focus:ring-amber-400/15';
+const randomFactionOption = 'RANDOM';
+
+function reportDashboardError(message: string, reason?: unknown) {
+  if (reason === undefined) {
+    console.error(message);
+  } else {
+    console.error(message, reason);
+  }
+}
 
 function formatTime(value: string): string {
   const date = new Date(value);
@@ -68,10 +111,10 @@ function saveFactionOrder(worldId: string, order: string[]): boolean {
 
 function eventDeltas(event: WorldEvent): ChronicleEntry['deltas'] {
   return [
-    { label: 'Power', value: event.powerDelta },
-    { label: 'Wealth', value: event.wealthDelta },
+    { label: 'Arcane power', value: event.powerDelta },
     { label: 'Manpower', value: event.manpowerDelta },
-    { label: 'Influence', value: event.influenceDelta },
+    { label: 'Wealth', value: event.wealthDelta },
+    { label: 'Political power', value: event.influenceDelta },
     { label: 'Territory', value: event.territoryDelta, suffix: '%' },
   ].filter((delta) => delta.value !== 0);
 }
@@ -119,11 +162,64 @@ function StatBar({ label, value, color }: { label: string; value: number; color:
   );
 }
 
+function FactionImage({
+  imageUrl,
+  token,
+  className,
+  fallbackClassName,
+}: {
+  imageUrl: string | null;
+  token: string;
+  className: string;
+  fallbackClassName: string;
+}) {
+  const [imageFailed, setImageFailed] = useState(false);
+  const [imageSource, setImageSource] = useState(
+    imageUrl?.startsWith('/api/faction-images/') ? '' : imageUrl ?? '',
+  );
+
+  useEffect(() => {
+    let active = true;
+    let objectUrl = '';
+    setImageFailed(false);
+    if (!imageUrl?.startsWith('/api/faction-images/')) {
+      setImageSource(imageUrl ?? '');
+      return () => {
+        active = false;
+      };
+    }
+
+    setImageSource('');
+    api
+      .factionImage(imageUrl, token)
+      .then((image) => {
+        objectUrl = URL.createObjectURL(image);
+        if (active) setImageSource(objectUrl);
+        else URL.revokeObjectURL(objectUrl);
+      })
+      .catch(() => {
+        if (active) setImageFailed(true);
+      });
+
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [imageUrl, token]);
+
+  return imageSource && !imageFailed ? (
+    <img alt="" className={className} onError={() => setImageFailed(true)} src={imageSource} />
+  ) : (
+    <div className={fallbackClassName}>✦</div>
+  );
+}
+
 function FactionCard({
   faction,
+  token,
   showDescription,
-  showPower,
   compact,
+  compactFactionStat,
   onSelect,
   dragging,
   dropTarget,
@@ -133,9 +229,10 @@ function FactionCard({
   onDragEnd,
 }: {
   faction: Faction;
+  token: string;
   showDescription: boolean;
-  showPower: boolean;
   compact: boolean;
+  compactFactionStat: CompactFactionStat;
   onSelect: () => void;
   dragging: boolean;
   dropTarget: boolean;
@@ -144,12 +241,9 @@ function FactionCard({
   onDrop: (event: DragEvent<HTMLButtonElement>) => void;
   onDragEnd: () => void;
 }) {
-  const [imageFailed, setImageFailed] = useState(false);
-  useEffect(() => setImageFailed(false), [faction.imageUrl]);
-
   return (
     <button
-      aria-label={`${faction.name}. Drag onto another faction to swap positions.`}
+      aria-label={faction.name}
       className={`group relative cursor-grab overflow-hidden rounded-2xl border bg-slate-950/75 text-left transition duration-200 hover:-translate-y-0.5 hover:border-border-accent/40 hover:shadow-lg hover:shadow-amber-950/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 active:cursor-grabbing ${
         dropTarget
           ? 'z-10 scale-[1.02] border-amber-300 bg-amber-400/10 shadow-lg shadow-amber-400/15 ring-2 ring-amber-300/60 motion-safe:animate-pulse'
@@ -175,20 +269,14 @@ function FactionCard({
         </span>
       )}
       <div className="faction-banner relative -mx-4 -mt-4 mb-4 h-20 overflow-hidden border-b border-slate-800">
-        {faction.imageUrl && !imageFailed ? (
-          <img
-            alt=""
-            className="h-full w-full object-cover opacity-65 transition duration-300 group-hover:scale-105"
-            onError={() => setImageFailed(true)}
-            src={faction.imageUrl}
-          />
-        ) : (
-          <div className="grid h-full place-items-center font-serif text-4xl text-amber-300/70">
-            ✦
-          </div>
-        )}
+        <FactionImage
+          className="h-full w-full object-cover opacity-65 transition duration-300 group-hover:scale-105"
+          fallbackClassName="grid h-full place-items-center font-serif text-4xl text-amber-300/70"
+          imageUrl={faction.imageUrl}
+          token={token}
+        />
         <span className="absolute bottom-2 right-3 rounded-full border border-slate-700/80 bg-slate-950/80 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.15em] text-slate-300">
-          {faction.alignment || 'Unaligned'}
+          {faction.alignment || 'True Neutral'}
         </span>
       </div>
       <div className="flex items-start justify-between gap-3">
@@ -200,21 +288,19 @@ function FactionCard({
             </p>
           )}
         </div>
-        <span className="rounded-lg border border-violet-400/15 bg-violet-400/5 px-2 py-1 text-[10px] font-semibold text-violet-300">
-          {faction.influence} INF
-        </span>
       </div>
       <div className="mt-4 space-y-3">
-        <StatBar color="bg-emerald-500" label="Territory" value={faction.territory} />
-        {showPower && <StatBar color="bg-violet-500" label="Power" value={faction.power} />}
-      </div>
-      <div className="mt-4 flex flex-wrap gap-2">
-        <span className="rounded-lg border border-border-accent/15 bg-amber-400/5 px-2.5 py-1.5 text-xs text-amber-200">
-          Wealth <strong className="ml-1 tabular-nums">{faction.wealth}</strong>
-        </span>
-        <span className="rounded-lg border border-emerald-400/15 bg-emerald-400/5 px-2.5 py-1.5 text-xs text-emerald-200">
-          Manpower <strong className="ml-1 tabular-nums">{faction.manpower}</strong>
-        </span>
+        {(compact
+          ? [getCompactFactionStat(faction, compactFactionStat)]
+          : getFactionStats(faction)
+        ).map((stat) => (
+          <StatBar
+            color={stat.color}
+            key={stat.label}
+            label={stat.label}
+            value={stat.value}
+          />
+        ))}
       </div>
     </button>
   );
@@ -307,10 +393,14 @@ function EventLog({
 function Modal({
   title,
   onClose,
+  headerActions,
+  wide = false,
   children,
 }: {
   title: string;
   onClose: () => void;
+  headerActions?: React.ReactNode;
+  wide?: boolean;
   children: React.ReactNode;
 }) {
   return (
@@ -323,21 +413,26 @@ function Modal({
       <section
         aria-labelledby="modal-title"
         aria-modal="true"
-        className="w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl shadow-black/50"
+        className={`max-h-[calc(100dvh-2rem)] w-full overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl shadow-black/50 ${
+          wide ? 'max-w-2xl' : 'max-w-lg'
+        }`}
         role="dialog"
       >
         <div className="mb-5 flex items-center justify-between gap-4">
           <h2 className="font-serif text-xl text-amber-100" id="modal-title">
             {title}
           </h2>
-          <button
-            aria-label="Close dialog"
-            className="rounded-lg px-2 py-1 text-slate-500 hover:bg-elevated hover:text-slate-100"
-            onClick={onClose}
-            type="button"
-          >
-            ✕
-          </button>
+          <div className="flex items-center gap-1">
+            {headerActions}
+            <button
+              aria-label="Close dialog"
+              className="rounded-lg px-2 py-1 text-slate-500 hover:bg-elevated hover:text-slate-100"
+              onClick={onClose}
+              type="button"
+            >
+              ✕
+            </button>
+          </div>
         </div>
         {children}
       </section>
@@ -353,6 +448,12 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
   const [draggingFactionId, setDraggingFactionId] = useState('');
   const [dropTargetFactionId, setDropTargetFactionId] = useState('');
   const [selectedFaction, setSelectedFaction] = useState<Faction | null>(null);
+  const [factionEditDraft, setFactionEditDraft] = useState<FactionEditDraft | null>(null);
+  const [factionEditMode, setFactionEditMode] = useState(false);
+  const [factionEditSaving, setFactionEditSaving] = useState(false);
+  const [factionEditImageProcessing, setFactionEditImageProcessing] = useState(false);
+  const [factionEditImageError, setFactionEditImageError] = useState('');
+  const [factionEditImagePreview, setFactionEditImagePreview] = useState('');
   const [modal, setModal] = useState<'world' | 'edit-world' | 'delete-world' | 'faction' | null>(null);
   const [loadingWorlds, setLoadingWorlds] = useState(true);
   const [loadingSnapshot, setLoadingSnapshot] = useState(false);
@@ -360,12 +461,42 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
   const [simulationStatus, setSimulationStatus] = useState<SimulationStatus | null>(null);
   const [simulationStatusLoading, setSimulationStatusLoading] = useState(false);
   const [simulationBusy, setSimulationBusy] = useState(false);
+  const [eventCategories, setEventCategories] = useState<string[]>([]);
+  const [eventCategory, setEventCategory] = useState('Random');
+  const [eventFactionId, setEventFactionId] = useState(randomFactionOption);
+  const [eventSecondFactionId, setEventSecondFactionId] = useState('');
+  const [eventSeverity, setEventSeverity] = useState('3');
+  const [factionImageMode, setFactionImageMode] = useState<'link' | 'upload'>('link');
+  const [uploadedFactionImage, setUploadedFactionImage] = useState<Blob | null>(null);
+  const [uploadedFactionImagePreview, setUploadedFactionImagePreview] = useState('');
+  const [worldDescriptionLength, setWorldDescriptionLength] = useState(0);
+  const [factionDescriptionLength, setFactionDescriptionLength] = useState(0);
+  const [factionImageUploading, setFactionImageUploading] = useState(false);
+  const [factionImageError, setFactionImageError] = useState('');
   const [intervalMinutes, setIntervalMinutes] = useState('5');
-  const [severity, setSeverity] = useState('3');
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [simulationSeverity, setSimulationSeverity] = useState('3');
   const [refreshKey, setRefreshKey] = useState(0);
-  const preferences = useMemo(() => loadPreferences(), []);
+  const [preferences, setPreferences] = useState<Preferences>(loadPreferences);
+
+  useEffect(() => {
+    if (!uploadedFactionImage) {
+      setUploadedFactionImagePreview('');
+      return;
+    }
+    const previewUrl = URL.createObjectURL(uploadedFactionImage);
+    setUploadedFactionImagePreview(previewUrl);
+    return () => URL.revokeObjectURL(previewUrl);
+  }, [uploadedFactionImage]);
+
+  useEffect(() => {
+    if (!factionEditDraft?.image) {
+      setFactionEditImagePreview('');
+      return;
+    }
+    const previewUrl = URL.createObjectURL(factionEditDraft.image);
+    setFactionEditImagePreview(previewUrl);
+    return () => URL.revokeObjectURL(previewUrl);
+  }, [factionEditDraft?.image]);
 
   useEffect(() => {
     let active = true;
@@ -380,13 +511,10 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
             ? current
             : (availableWorlds[0]?.id ?? ''),
         );
-        setError('');
       })
       .catch((reason: unknown) => {
         if (!active) return;
-        setError(
-          reason instanceof Error ? reason.message : 'Could not load your worlds.',
-        );
+        reportDashboardError('Could not load your worlds.', reason);
       })
       .finally(() => {
         if (active) setLoadingWorlds(false);
@@ -405,9 +533,8 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
     try {
       const current = await api.getWorld(worldId, token);
       setSnapshot(current);
-      setError('');
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not load this world.');
+      reportDashboardError('Could not load this world.', reason);
     } finally {
       setLoadingSnapshot(false);
     }
@@ -434,17 +561,39 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
         if (!active) return;
         setSimulationStatus(status);
         setIntervalMinutes(String(status.intervalMinutes));
-        setSeverity(String(status.severity));
+        setSimulationSeverity(String(status.severity));
       })
       .catch((reason: unknown) => {
         if (active) {
-          setError(
-            reason instanceof Error ? reason.message : 'Could not load simulation status.',
-          );
+          reportDashboardError('Could not load simulation status.', reason);
         }
       })
       .finally(() => {
         if (active) setSimulationStatusLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [token, worldId]);
+
+  useEffect(() => {
+    let active = true;
+    setEventCategories([]);
+    setEventCategory('Random');
+    setEventFactionId(randomFactionOption);
+    setEventSecondFactionId('');
+    if (!worldId) return () => {
+      active = false;
+    };
+
+    api
+      .eventCategories(worldId, token)
+      .then((categories) => {
+        if (active) setEventCategories(categories);
+      })
+      .catch((reason: unknown) => {
+        if (active) reportDashboardError('Could not load event categories.', reason);
       });
 
     return () => {
@@ -459,9 +608,7 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
         .getWorld(worldId, token)
         .then(setSnapshot)
         .catch((reason: unknown) => {
-          setError(
-            reason instanceof Error ? reason.message : 'Could not refresh the world chronicle.',
-          );
+          reportDashboardError('Could not refresh the world chronicle.', reason);
         });
     }, 15_000);
     return () => window.clearInterval(timer);
@@ -498,7 +645,7 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
 
     setFactionOrders((current) => ({ ...current, [worldId]: nextOrder }));
     if (!saveFactionOrder(worldId, nextOrder)) {
-      setError('Faction order could not be saved in this browser.');
+      reportDashboardError('Faction order could not be saved in this browser.');
     }
   }, [factionOrders, snapshot, worldId]);
 
@@ -509,15 +656,24 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
     if (nextOrder === currentOrder) return;
     setFactionOrders((current) => ({ ...current, [worldId]: nextOrder }));
     if (!saveFactionOrder(worldId, nextOrder)) {
-      setError('Faction order could not be saved in this browser.');
+      reportDashboardError('Faction order could not be saved in this browser.');
     }
+  }
+
+  function openWorldModal() {
+    setWorldDescriptionLength(0);
+    setModal('world');
+  }
+
+  function openEditWorldModal() {
+    setWorldDescriptionLength(snapshot?.world.description?.length ?? 0);
+    setModal('edit-world');
   }
 
   async function createWorld(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     setBusy(true);
-    setError('');
     try {
       const world = await api.createWorld(
         String(form.get('name')).trim(),
@@ -529,9 +685,9 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
       setLoadingSnapshot(true);
       setWorldId(world.id);
       setModal(null);
-      setNotice('Your world is ready. Add a faction to begin its chronicle.');
+      setWorldDescriptionLength(0);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not create the world.');
+      reportDashboardError('Could not create the world.', reason);
     } finally {
       setBusy(false);
     }
@@ -542,7 +698,6 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
     if (!worldId) return;
     const form = new FormData(event.currentTarget);
     setBusy(true);
-    setError('');
     try {
       const updatedWorld = await api.updateWorld(
         worldId,
@@ -555,9 +710,9 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
       );
       setSnapshot((current) => current ? { ...current, world: updatedWorld } : current);
       setModal(null);
-      setNotice('World details updated.');
+      setWorldDescriptionLength(0);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not update this world.');
+      reportDashboardError('Could not update this world.', reason);
     } finally {
       setBusy(false);
     }
@@ -567,7 +722,6 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
     if (!worldId) return;
     const deletedWorldId = worldId;
     setBusy(true);
-    setError('');
     try {
       await api.deleteWorld(deletedWorldId, token);
       const remainingWorlds = worlds.filter((world) => world.id !== deletedWorldId);
@@ -577,59 +731,226 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
       setLoadingSnapshot(remainingWorlds.length > 0);
       setSimulationStatus(null);
       setModal(null);
-      setNotice('World and its factions and chronicle were deleted.');
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not delete this world.');
+      reportDashboardError('Could not delete this world.', reason);
     } finally {
       setBusy(false);
+    }
+  }
+
+  function openFactionModal() {
+    setFactionImageMode('link');
+    setUploadedFactionImage(null);
+    setFactionDescriptionLength(0);
+    setFactionImageUploading(false);
+    setFactionImageError('');
+    setModal('faction');
+  }
+
+  function beginFactionEdit() {
+    if (!selectedFaction) return;
+    setFactionEditDraft(makeFactionEditDraft(selectedFaction));
+    setFactionEditImageError('');
+    setFactionEditMode(true);
+  }
+
+  function cancelFactionEdit() {
+    setFactionEditDraft(null);
+    setFactionEditImageError('');
+    setFactionEditMode(false);
+  }
+
+  function updateFactionDraft<K extends keyof FactionEditDraft>(
+    key: K,
+    value: FactionEditDraft[K],
+  ) {
+    setFactionEditDraft((current) => current ? { ...current, [key]: value } : current);
+  }
+
+  function selectFactionEditImageMode(mode: FactionEditDraft['imageMode']) {
+    if (!selectedFaction || factionEditDraft?.imageMode === mode) return;
+    const hasStoredImage =
+      selectedFaction.imageUrl?.startsWith('/api/faction-images/') ?? false;
+    setFactionEditImageError('');
+    setFactionEditDraft((current) =>
+      current
+        ? {
+            ...current,
+            imageMode: mode,
+            image: mode === 'link' ? null : current.image,
+            imageUrl: mode === 'link' && !hasStoredImage
+              ? selectedFaction.imageUrl ?? ''
+              : '',
+            clearImage: mode === 'upload' ? false : current.clearImage,
+          }
+        : current,
+    );
+  }
+
+  async function handleFactionEditImageChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    if (!file) return;
+    setFactionEditImageError('');
+    setFactionEditImageProcessing(true);
+    try {
+      const image = await encodeFactionImage(file);
+      setFactionEditDraft((current) =>
+        current ? { ...current, image, clearImage: false } : current,
+      );
+    } catch (reason) {
+      setFactionEditImageError(
+        reason instanceof Error ? reason.message : 'Could not prepare this image.',
+      );
+    } finally {
+      setFactionEditImageProcessing(false);
+    }
+  }
+
+  async function saveFactionEdits() {
+    if (!worldId || !selectedFaction || !factionEditDraft) return;
+    const draft = factionEditDraft;
+    const hasStoredImage = selectedFaction.imageUrl?.startsWith('/api/faction-images/') ?? false;
+    const faction: FactionUpdateRequest = {
+      name: draft.name.trim(),
+      alignment: draft.alignment,
+      power: draft.power,
+      wealth: draft.wealth,
+      manpower: draft.manpower,
+      influence: draft.influence,
+      territory: draft.territory,
+      description: draft.description.trim(),
+      imageUrl: draft.clearImage
+        ? ''
+        : draft.imageMode === 'link' && (draft.imageUrl || !hasStoredImage)
+          ? draft.imageUrl.trim()
+          : selectedFaction.imageUrl ?? '',
+      version: selectedFaction.version,
+    };
+
+    setFactionEditSaving(true);
+    try {
+      const updatedFaction = draft.image
+        ? await api.updateFactionWithImage(
+            worldId,
+            selectedFaction.id,
+            faction,
+            draft.image,
+            token,
+          )
+        : await api.updateFaction(worldId, selectedFaction.id, faction, token);
+      setSnapshot((current) =>
+        current
+          ? {
+              ...current,
+              factions: current.factions.map((item) =>
+                item.id === updatedFaction.id ? updatedFaction : item,
+              ),
+            }
+          : current,
+      );
+      setSelectedFaction(updatedFaction);
+      cancelFactionEdit();
+    } catch (reason) {
+      reportDashboardError('Could not save faction edits.', reason);
+    } finally {
+      setFactionEditSaving(false);
+    }
+  }
+
+  function updateDashboardPreference<K extends 'cardDensity' | 'compactFactionStat'>(
+    key: K,
+    value: Preferences[K],
+  ) {
+    const updated = { ...preferences, [key]: value };
+    setPreferences(updated);
+    try {
+      savePreferences(updated);
+    } catch {
+      reportDashboardError('Could not save dashboard display preferences in this browser.');
+    }
+  }
+
+  async function handleFactionImageChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    if (!file) return;
+    setUploadedFactionImage(null);
+    setFactionImageError('');
+    setFactionImageUploading(true);
+    try {
+      setUploadedFactionImage(await encodeFactionImage(file));
+    } catch (reason) {
+      setFactionImageError(
+        reason instanceof Error ? reason.message : 'Could not prepare this image.',
+      );
+    } finally {
+      setFactionImageUploading(false);
     }
   }
 
   async function createFaction(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!worldId) return;
+    if (!worldId || factionImageUploading) return;
     const form = new FormData(event.currentTarget);
     setBusy(true);
-    setError('');
     try {
-      await api.createFaction(
-        worldId,
-        {
-          name: String(form.get('name')).trim(),
-          alignment: String(form.get('alignment')),
-          power: 50,
-          wealth: 50,
-          manpower: 50,
-          influence: 50,
-          territory: 10,
-          description: String(form.get('description')).trim(),
-          imageUrl: String(form.get('imageUrl')).trim(),
-        },
-        token,
-      );
+      const faction: FactionCreateRequest = {
+        name: String(form.get('name')).trim(),
+        alignment: String(form.get('alignment')),
+        power: 50,
+        wealth: 50,
+        manpower: 50,
+        influence: 50,
+        territory: 10,
+        description: String(form.get('description')).trim(),
+        imageUrl: '',
+      };
+      if (factionImageMode === 'upload' && uploadedFactionImage) {
+        await api.createFactionWithImage(worldId, faction, uploadedFactionImage, token);
+      } else {
+        await api.createFaction(
+          worldId,
+          {
+            ...faction,
+            imageUrl:
+              factionImageMode === 'link'
+                ? String(form.get('imageUrl') ?? '').trim()
+                : '',
+          },
+          token,
+        );
+      }
       setModal(null);
-      setNotice('Faction added to the world.');
+      setUploadedFactionImage(null);
+      setFactionDescriptionLength(0);
       setRefreshKey((key) => key + 1);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not create the faction.');
+      reportDashboardError('Could not create the faction.', reason);
     } finally {
       setBusy(false);
     }
   }
 
-  async function triggerTurn() {
-    if (!worldId) return;
+  async function triggerEvent() {
+    if (!worldId || !snapshot) return;
     setBusy(true);
-    setError('');
-    setNotice('');
     try {
-      await api.simulate(worldId, token);
-      setNotice('A new turn has been recorded in the chronicle.');
+      await api.triggerEvent(
+        worldId,
+        {
+          category: eventCategory,
+          targetFactionId:
+            eventFactionId === randomFactionOption ? null : eventFactionId,
+          secondTargetFactionId:
+            eventSecondFactionId === randomFactionOption
+              ? randomFactionOption
+              : eventSecondFactionId || null,
+          severity: Number(eventSeverity),
+        },
+        token,
+      );
       setRefreshKey((key) => key + 1);
     } catch (reason) {
-      setError(reason instanceof ApiError || reason instanceof Error
-        ? reason.message
-        : 'Could not simulate a turn.');
+      reportDashboardError('Could not trigger an event.', reason);
     } finally {
       setBusy(false);
     }
@@ -638,27 +959,24 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
   async function startPeriodicSimulation() {
     if (!worldId) return;
     const interval = Number(intervalMinutes);
-    const impact = Number(severity);
     if (!Number.isInteger(interval) || interval < 1 || interval > 1440) {
-      setError('Choose an interval from 1 to 1440 minutes.');
+      reportDashboardError('Choose an interval from 1 to 1440 minutes.');
       return;
     }
-    if (!Number.isInteger(impact) || impact < 1 || impact > 5) {
-      setError('Choose a severity from 1 to 5.');
+    const severity = Number(simulationSeverity);
+    if (!Number.isInteger(severity) || severity < 1 || severity > 5) {
+      reportDashboardError('Choose an event severity from 1 to 5.');
       return;
     }
 
     setSimulationBusy(true);
-    setError('');
-    setNotice('');
     try {
-      const status = await api.startSimulation(worldId, interval, impact, token);
+      const status = await api.startSimulation(worldId, interval, severity, token);
       setSimulationStatus(status);
       setIntervalMinutes(String(status.intervalMinutes));
-      setSeverity(String(status.severity));
-      setNotice(`Periodic simulation started. The first turn runs in ${status.intervalMinutes} minute${status.intervalMinutes === 1 ? '' : 's'}.`);
+      setSimulationSeverity(String(status.severity));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not start periodic simulation.');
+      reportDashboardError('Could not start periodic simulation.', reason);
     } finally {
       setSimulationBusy(false);
     }
@@ -667,14 +985,11 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
   async function stopPeriodicSimulation() {
     if (!worldId) return;
     setSimulationBusy(true);
-    setError('');
-    setNotice('');
     try {
       const status = await api.stopSimulation(worldId, token);
       setSimulationStatus(status);
-      setNotice('Periodic simulation stopped. A turn already in progress may still finish.');
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not stop periodic simulation.');
+      reportDashboardError('Could not stop periodic simulation.', reason);
     } finally {
       setSimulationBusy(false);
     }
@@ -697,13 +1012,12 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
             {worlds.length > 0 ? (
               <select
                 aria-label="Active world"
-                className="min-w-0 max-w-[min(60vw,20rem)] rounded-lg border border-slate-700 bg-slate-950/70 px-3 py-2 font-serif text-sm text-amber-100 outline-none focus:border-border-accent sm:text-base"
+                className="h-10 min-w-0 max-w-[min(60vw,20rem)] rounded-lg border border-slate-700 bg-slate-950/70 px-3 font-serif text-sm text-amber-100 outline-none focus:border-border-accent sm:text-base"
                 onChange={(event) => {
                   setWorldId(event.target.value);
                   setSnapshot(null);
                   setLoadingSnapshot(true);
                   setModal(null);
-                  setNotice('');
                 }}
                 value={worldId}
               >
@@ -714,13 +1028,13 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
                 ))}
               </select>
             ) : (
-              <span className="min-w-0 truncate font-serif text-sm text-amber-100">
+              <span className="flex h-10 min-w-0 items-center truncate font-serif text-sm text-amber-100">
                 Your first realm
               </span>
             )}
             <button
-              className="shrink-0 rounded-xl border border-slate-700 bg-slate-950/60 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-slate-500 hover:text-slate-100"
-              onClick={() => setModal('world')}
+              className="inline-flex h-10 shrink-0 items-center rounded-xl border border-slate-700 bg-slate-950/60 px-3 text-xs font-semibold text-slate-300 transition hover:border-slate-500 hover:text-slate-100"
+              onClick={openWorldModal}
               type="button"
             >
               + New world
@@ -728,7 +1042,9 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
           </div>,
           navbarTarget,
         )}
-      <section className={`${panelClass} flex flex-none flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5`}>
+      <section
+        className={`${panelClass} grid flex-none grid-cols-1 items-center gap-3 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:px-5`}
+      >
         <div className="min-w-0 flex-1">
           <h1 className="truncate font-serif text-xl text-amber-100 sm:text-2xl">
             {snapshot?.world.name || 'Your first realm'}
@@ -738,11 +1054,11 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
           </p>
         </div>
         {snapshot?.world.id === worldId && (
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex items-center gap-2 sm:col-start-2 sm:row-start-1 sm:justify-self-end">
             <button
               className="rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-border-accent/50 hover:text-amber-100 disabled:opacity-50"
               disabled={busy}
-              onClick={() => setModal('edit-world')}
+              onClick={openEditWorldModal}
               type="button"
             >
               Edit world
@@ -759,58 +1075,106 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
         )}
       </section>
 
-      {error && (
-        <div
-          className="flex flex-none items-center justify-between gap-3 rounded-xl border border-rose-500/25 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-200"
-          role="alert"
-        >
-          <span>{error}</span>
-          <button
-            className="text-xs underline decoration-rose-300/40 underline-offset-2"
-            onClick={() => setError('')}
-            type="button"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
-      {notice && (
-        <div
-          className="flex flex-none items-center justify-between gap-3 rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-4 py-2.5 text-sm text-emerald-200"
-          role="status"
-        >
-          <span>{notice}</span>
-          <button
-            className="text-xs text-emerald-300/70 hover:text-emerald-200"
-            onClick={() => setNotice('')}
-            type="button"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
-
       <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1.15fr)_minmax(0,0.85fr)] gap-3 overflow-hidden lg:grid-cols-[minmax(0,1.8fr)_minmax(18rem,0.88fr)] lg:grid-rows-1">
         <section className={`${panelClass} flex min-h-0 flex-col`}>
-          <header className="flex flex-none items-center justify-between border-b border-slate-800 px-5 py-4">
+          <header className="flex flex-none flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-5 py-4">
             <div>
               <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-emerald-300">
                 Realm powers
               </p>
               <h2 className="mt-1 font-serif text-lg text-slate-100">Factions</h2>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+              <select
+                aria-label="Compact card stat"
+                className="h-9 w-36 min-w-0 rounded-lg border border-slate-700 bg-slate-950/70 px-2 text-xs text-slate-200 outline-none focus:border-border-accent disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={preferences.cardDensity !== 'compact'}
+                onChange={(event) => {
+                  if (isCompactFactionStat(event.target.value)) {
+                    updateDashboardPreference('compactFactionStat', event.target.value);
+                  }
+                }}
+                value={preferences.compactFactionStat}
+              >
+                {compactFactionStatOptions.map(({ label, value }) => (
+                  <option className="bg-slate-900" key={value} value={value}>
+                    {value === 'highest' ? `${label} (default)` : label}
+                  </option>
+                ))}
+              </select>
               <button
-                className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/15 disabled:cursor-not-allowed disabled:opacity-50"
+                aria-label={`Switch to ${
+                  preferences.cardDensity === 'compact' ? 'comfortable' : 'compact'
+                } faction cards`}
+                aria-pressed={preferences.cardDensity === 'compact'}
+                className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-slate-700 bg-slate-950/60 text-slate-300 transition hover:border-border-accent/50 hover:text-amber-100"
+                onClick={() =>
+                  updateDashboardPreference(
+                    'cardDensity',
+                    preferences.cardDensity === 'compact' ? 'comfortable' : 'compact',
+                  )
+                }
+                title={`Current card layout: ${preferences.cardDensity}`}
+                type="button"
+              >
+                {preferences.cardDensity === 'compact' ? (
+                  <svg aria-hidden="true" className="h-4 w-4" fill="none" viewBox="0 0 24 24">
+                    <path
+                      d="M5 6h14M5 12h14M5 18h14"
+                      stroke="currentColor"
+                      strokeLinecap="round"
+                      strokeWidth="1.8"
+                    />
+                  </svg>
+                ) : (
+                  <svg aria-hidden="true" className="h-4 w-4" fill="none" viewBox="0 0 24 24">
+                    <rect
+                      height="6"
+                      rx="1"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      width="6"
+                      x="4"
+                      y="4"
+                    />
+                    <rect
+                      height="6"
+                      rx="1"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      width="6"
+                      x="14"
+                      y="4"
+                    />
+                    <rect
+                      height="6"
+                      rx="1"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      width="6"
+                      x="4"
+                      y="14"
+                    />
+                    <rect
+                      height="6"
+                      rx="1"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      width="6"
+                      x="14"
+                      y="14"
+                    />
+                  </svg>
+                )}
+              </button>
+              <button
+                className="inline-flex h-9 items-center rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/15 disabled:cursor-not-allowed disabled:opacity-50"
                 disabled={!worldId}
-                onClick={() => setModal('faction')}
+                onClick={openFactionModal}
                 type="button"
               >
                 + Add faction
               </button>
-              <span className="hidden text-[10px] text-slate-500 sm:inline">
-                Drag onto another faction to swap places
-              </span>
               <span className="rounded-full border border-slate-700 bg-slate-950/70 px-2.5 py-1 text-xs tabular-nums text-slate-400">
                 {orderedFactions.length}
               </span>
@@ -830,7 +1194,7 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
                   </p>
                   <button
                     className="mt-4 rounded-lg bg-accent-primary px-4 py-2 text-xs font-bold text-on-accent"
-                    onClick={() => setModal('world')}
+                    onClick={openWorldModal}
                     type="button"
                   >
                     Create your first world
@@ -846,7 +1210,7 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
                   </p>
                   <button
                     className="mt-4 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2 text-xs font-semibold text-emerald-200"
-                    onClick={() => setModal('faction')}
+                    onClick={openFactionModal}
                     type="button"
                   >
                     Add a faction
@@ -858,10 +1222,12 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
                 {orderedFactions.map((faction) => (
                   <FactionCard
                     compact={preferences.cardDensity === 'compact'}
+                    compactFactionStat={preferences.compactFactionStat}
                     dragging={draggingFactionId === faction.id}
                     dropTarget={dropTargetFactionId === faction.id}
                     faction={faction}
                     key={faction.id}
+                    token={token}
                     onDragEnd={() => {
                       setDraggingFactionId('');
                       setDropTargetFactionId('');
@@ -884,7 +1250,7 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
                     }}
                     onSelect={() => setSelectedFaction(faction)}
                     showDescription={preferences.showFactionDescriptions}
-                    showPower={preferences.showPower}
+
                   />
                 ))}
               </div>
@@ -893,22 +1259,125 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
         </section>
 
         <EventLog entries={chronicle} limit={preferences.eventLimit}>
-          <button
-            className="w-full rounded-xl bg-accent-primary px-3.5 py-2.5 text-xs font-bold text-on-accent shadow-md shadow-amber-950/20 transition hover:bg-accent-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
-            disabled={!worldId || busy || (snapshot?.factions.length ?? 0) === 0}
-            onClick={() => void triggerTurn()}
-            type="button"
+          <form
+            aria-label="Trigger an event"
+            className="space-y-2 rounded-xl border border-amber-500/20 bg-slate-950/45 p-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void triggerEvent();
+            }}
           >
-            {busy ? 'Working…' : 'Trigger random turn'}
-          </button>
+            <details className="group rounded-lg border border-slate-800 bg-slate-900/50">
+              <summary className="cursor-pointer px-3 py-2 text-xs font-semibold text-slate-300 marker:text-amber-400">
+                Event options
+                <span className="ml-2 font-normal text-slate-500">
+                  {eventCategory === 'Random' ? 'Random category' : eventCategory}
+                  {' · '}
+                  {eventSecondFactionId ? '2 factions' : '1 faction'}
+                  {' · '}
+                  {'Severity ×'}{eventSeverity}
+                </span>
+              </summary>
+              <div className="grid gap-2 border-t border-slate-800 p-3">
+                <label className="block text-[11px] font-medium text-slate-400">
+                  Event category
+                  <select
+                    aria-label="Event category"
+                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-slate-100 outline-none focus:border-amber-400 disabled:opacity-50"
+                    disabled={!eventCategories.length || busy}
+                    onChange={(event) => setEventCategory(event.target.value)}
+                    value={eventCategory}
+                  >
+                    <option className="bg-slate-900" value="Random">Random category</option>
+                    {eventCategories.map((category) => (
+                      <option className="bg-slate-900" key={category} value={category}>
+                        {category}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block text-[11px] font-medium text-slate-400">
+                  First faction
+                  <select
+                    aria-label="First faction"
+                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-slate-100 outline-none focus:border-amber-400 disabled:opacity-50"
+                    disabled={!snapshot?.factions.length || busy}
+                    onChange={(event) => {
+                      setEventFactionId(event.target.value);
+                      if (event.target.value === eventSecondFactionId) setEventSecondFactionId('');
+                    }}
+                    value={eventFactionId}
+                  >
+                    <option className="bg-slate-900" value={randomFactionOption}>Random faction</option>
+                    {snapshot?.factions.map((faction) => (
+                      <option className="bg-slate-900" key={faction.id} value={faction.id}>
+                        {faction.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block text-[11px] font-medium text-slate-400">
+                  Second faction (optional)
+                  <select
+                    aria-label="Second faction"
+                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-slate-100 outline-none focus:border-amber-400 disabled:opacity-50"
+                    disabled={(snapshot?.factions.length ?? 0) < 2 || busy}
+                    onChange={(event) => setEventSecondFactionId(event.target.value)}
+                    value={eventSecondFactionId}
+                  >
+                    <option className="bg-slate-900" value="">One faction only</option>
+                    <option className="bg-slate-900" value={randomFactionOption}>Random second faction</option>
+                    {snapshot?.factions
+                      .filter((faction) => eventFactionId === randomFactionOption || faction.id !== eventFactionId)
+                      .map((faction) => (
+                        <option className="bg-slate-900" key={faction.id} value={faction.id}>
+                          {faction.name}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <label className="block text-[11px] font-medium text-slate-400">
+                  Event severity
+                  <select
+                    aria-label="Event severity"
+                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-slate-100 outline-none focus:border-amber-400 disabled:opacity-50"
+                    disabled={busy}
+                    onChange={(event) => setEventSeverity(event.target.value)}
+                    value={eventSeverity}
+                  >
+                    {[1, 2, 3, 4, 5].map((severity) => (
+                      <option className="bg-slate-900" key={severity} value={severity}>
+                        {severity}× stat changes
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            </details>
+            <button
+              className="w-full rounded-xl bg-accent-primary px-3.5 py-2.5 text-xs font-bold text-on-accent shadow-md shadow-amber-950/20 transition hover:bg-accent-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
+              disabled={
+                !worldId ||
+                busy ||
+                !eventCategories.length ||
+                (snapshot?.factions.length ?? 0) === 0 ||
+                (!!eventSecondFactionId && (snapshot?.factions.length ?? 0) < 2)
+              }
+              type="submit"
+            >
+              {busy ? 'Working…' : 'Trigger event'}
+            </button>
+          </form>
           <section
             aria-label="Periodic simulation controls"
-            className="rounded-xl border border-slate-800 bg-slate-950/45 p-3"
+            className="rounded-xl border border-slate-800 bg-slate-950/45 px-3 py-2"
           >
-            <div className="flex items-center justify-between gap-2">
-              <p className="font-serif text-sm text-violet-100">Periodic simulation</p>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <p className="whitespace-nowrap font-serif text-xs text-violet-100">
+                Periodic simulation
+              </p>
               <span
-                className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                className={`rounded-full border px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wide ${
                   simulationStatus?.running
                     ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
                     : 'border-slate-700 bg-slate-950/60 text-slate-400'
@@ -917,20 +1386,11 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
               >
                 {simulationStatusLoading ? 'Checking' : simulationStatus?.running ? 'Running' : 'Stopped'}
               </span>
-            </div>
-            <p className="mt-1 text-[11px] text-slate-500">
-              {simulationStatus?.lastError ?? (
-                snapshot?.factions.length
-                  ? 'Events appear in the chronicle automatically.'
-                  : 'Add a faction before starting event generation.'
-              )}
-            </p>
-            <div className="mt-3 flex flex-wrap items-end gap-2">
-              <label className="text-[11px] text-slate-400">
+              <label className="flex items-center gap-1 whitespace-nowrap text-[11px] text-slate-400">
                 Every
                 <input
                   aria-label="Simulation interval in minutes"
-                  className="ml-1 w-16 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100 outline-none focus:border-violet-400 disabled:opacity-50"
+                  className="w-14 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 outline-none focus:border-violet-400 disabled:opacity-50"
                   disabled={simulationBusy || simulationStatus?.running}
                   max={1440}
                   min={1}
@@ -938,27 +1398,27 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
                   type="number"
                   value={intervalMinutes}
                 />
-                <span className="ml-1">min</span>
+                <span>min</span>
               </label>
-              <label className="text-[11px] text-slate-400">
+              <label className="flex items-center gap-1 whitespace-nowrap text-[11px] text-slate-400">
                 Severity
                 <select
-                  aria-label="Simulation severity"
-                  className="ml-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100 outline-none focus:border-violet-400 disabled:opacity-50"
+                  aria-label="Periodic simulation severity"
+                  className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 outline-none focus:border-violet-400 disabled:opacity-50"
                   disabled={simulationBusy || simulationStatus?.running}
-                  onChange={(event) => setSeverity(event.target.value)}
-                  value={severity}
+                  onChange={(event) => setSimulationSeverity(event.target.value)}
+                  value={simulationSeverity}
                 >
-                  {[1, 2, 3, 4, 5].map((level) => (
-                    <option className="bg-slate-900" key={level} value={level}>
-                      {level}
+                  {[1, 2, 3, 4, 5].map((severity) => (
+                    <option className="bg-slate-900" key={severity} value={severity}>
+                      {severity}×
                     </option>
                   ))}
                 </select>
               </label>
               {simulationStatus?.running ? (
                 <button
-                  className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/20 disabled:opacity-50"
+                  className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/20 disabled:opacity-50"
                   disabled={simulationBusy || simulationStatusLoading}
                   onClick={() => void stopPeriodicSimulation()}
                   type="button"
@@ -967,7 +1427,7 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
                 </button>
               ) : (
                 <button
-                  className="rounded-lg border border-violet-400/30 bg-violet-500/15 px-3 py-2 text-xs font-semibold text-violet-100 transition hover:bg-violet-500/25 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="rounded-lg border border-violet-400/30 bg-violet-500/15 px-2.5 py-1.5 text-xs font-semibold text-violet-100 transition hover:bg-violet-500/25 disabled:cursor-not-allowed disabled:opacity-50"
                   disabled={
                     simulationBusy ||
                     simulationStatusLoading ||
@@ -981,12 +1441,21 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
                 </button>
               )}
             </div>
+            {simulationStatus?.lastError && (
+              <p className="mt-1 text-[10px] text-rose-300">{simulationStatus.lastError}</p>
+            )}
           </section>
         </EventLog>
       </div>
 
       {modal === 'world' && (
-        <Modal onClose={() => setModal(null)} title="Create a world">
+        <Modal
+          onClose={() => {
+            setModal(null);
+            setWorldDescriptionLength(0);
+          }}
+          title="Create a world"
+        >
           <form className="space-y-4" onSubmit={(event) => void createWorld(event)}>
             <label className="block text-sm text-slate-300">
               World name
@@ -1002,11 +1471,19 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
             <label className="block text-sm text-slate-300">
               Description
               <textarea
+                aria-describedby="new-world-description-count"
                 className={`${inputClass} min-h-24 resize-y`}
                 maxLength={1000}
                 name="description"
+                onChange={(event) => setWorldDescriptionLength(event.currentTarget.value.length)}
                 placeholder="A short introduction to this realm…"
               />
+              <span
+                className="mt-1 block text-right text-[11px] text-slate-500"
+                id="new-world-description-count"
+              >
+                {worldDescriptionLength} / 1000 characters
+              </span>
             </label>
             <button
               className="w-full rounded-xl bg-accent-primary px-4 py-3 text-sm font-bold text-on-accent disabled:opacity-60"
@@ -1020,7 +1497,13 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
       )}
 
       {modal === 'edit-world' && snapshot?.world.id === worldId && (
-        <Modal onClose={() => setModal(null)} title="Edit world">
+        <Modal
+          onClose={() => {
+            setModal(null);
+            setWorldDescriptionLength(0);
+          }}
+          title="Edit world"
+        >
           <form className="space-y-4" onSubmit={(event) => void updateWorld(event)}>
             <label className="block text-sm text-slate-300">
               World name
@@ -1036,11 +1519,19 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
             <label className="block text-sm text-slate-300">
               Description
               <textarea
+                aria-describedby="edit-world-description-count"
                 className={`${inputClass} min-h-24 resize-y`}
                 maxLength={1000}
                 name="description"
                 defaultValue={snapshot.world.description ?? ''}
+                onChange={(event) => setWorldDescriptionLength(event.currentTarget.value.length)}
               />
+              <span
+                className="mt-1 block text-right text-[11px] text-slate-500"
+                id="edit-world-description-count"
+              >
+                {worldDescriptionLength} / 1000 characters
+              </span>
             </label>
             <button
               className="w-full rounded-xl bg-accent-primary px-4 py-3 text-sm font-bold text-on-accent disabled:opacity-60"
@@ -1083,7 +1574,14 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
       )}
 
       {modal === 'faction' && (
-        <Modal onClose={() => setModal(null)} title="Add a faction">
+        <Modal
+          onClose={() => {
+            setModal(null);
+            setUploadedFactionImage(null);
+            setFactionDescriptionLength(0);
+          }}
+          title="Add a faction"
+        >
           <form className="space-y-4" onSubmit={(event) => void createFaction(event)}>
             <label className="block text-sm text-slate-300">
               Faction name
@@ -1098,25 +1596,118 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
             </label>
             <label className="block text-sm text-slate-300">
               Alignment
-              <select className={inputClass} defaultValue="Neutral" name="alignment">
-                <option className="bg-slate-900">Neutral</option>
-                <option className="bg-slate-900">Order</option>
-                <option className="bg-slate-900">Rebel</option>
-                <option className="bg-slate-900">Arcane</option>
+              <select className={inputClass} defaultValue="True Neutral" name="alignment" required>
+                {dndAlignments.map((alignment) => (
+                  <option className="bg-slate-900" key={alignment}>
+                    {alignment}
+                  </option>
+                ))}
               </select>
             </label>
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm text-slate-300">
+                  Faction crest <span className="text-slate-600">(optional)</span>
+                </p>
+                <div
+                  aria-label="Faction image source"
+                  className="flex rounded-lg border border-slate-700 bg-slate-950 p-1"
+                  role="group"
+                >
+                  <button
+                    aria-pressed={factionImageMode === 'link'}
+                    className={`rounded-md px-3 py-1.5 text-xs font-medium ${
+                      factionImageMode === 'link'
+                        ? 'bg-elevated text-amber-100'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                    onClick={() => {
+                      setFactionImageMode('link');
+                      setFactionImageError('');
+                    }}
+                    type="button"
+                  >
+                    Image link
+                  </button>
+                  <button
+                    aria-pressed={factionImageMode === 'upload'}
+                    className={`rounded-md px-3 py-1.5 text-xs font-medium ${
+                      factionImageMode === 'upload'
+                        ? 'bg-elevated text-amber-100'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                    onClick={() => {
+                      setFactionImageMode('upload');
+                      setFactionImageError('');
+                    }}
+                    type="button"
+                  >
+                    Upload
+                  </button>
+                </div>
+              </div>
+              {factionImageMode === 'link' ? (
+                <input
+                  aria-label="Faction crest image URL"
+                  className={inputClass}
+                  maxLength={500}
+                  name="imageUrl"
+                  placeholder="https://example.com/crest.jpg"
+                  type="url"
+                />
+              ) : (
+                <div className="space-y-2">
+                  <input
+                    accept="image/jpeg,image/png,image/webp,image/gif"
+                    aria-label="Upload faction crest image"
+                    className="block w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-xs text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-elevated file:px-3 file:py-2 file:text-xs file:font-semibold file:text-amber-100 hover:file:bg-slate-700"
+                    disabled={factionImageUploading}
+                    onChange={(event) => void handleFactionImageChange(event)}
+                    type="file"
+                  />
+                  <p className="text-[11px] leading-5 text-slate-500">
+                    JPG, PNG, WebP, or GIF up to 5 MB. Images are resized and optimized before
+                    saving.
+                  </p>
+                  {factionImageUploading && (
+                    <p className="text-xs text-violet-300" role="status">
+                      Preparing image…
+                    </p>
+                  )}
+                  {factionImageError && (
+                    <p className="text-xs text-rose-300" role="alert">
+                      {factionImageError}
+                    </p>
+                  )}
+                  {uploadedFactionImagePreview && (
+                    <div className="flex items-center gap-3 rounded-xl border border-slate-700 bg-slate-950/70 p-2">
+                      <img
+                        alt="Faction crest preview"
+                        className="h-14 w-14 rounded-lg border border-slate-700 object-cover"
+                        src={uploadedFactionImagePreview}
+                      />
+                      <span className="text-xs text-emerald-300">Image ready to save</span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
             <label className="block text-sm text-slate-300">
-              Crest image URL <span className="text-slate-600">(optional)</span>
-              <input className={inputClass} maxLength={500} name="imageUrl" type="url" />
-            </label>
-            <label className="block text-sm text-slate-300">
-              Lore
+              Description
               <textarea
+                aria-describedby="faction-description-count"
                 className={`${inputClass} min-h-20 resize-y`}
                 maxLength={1000}
                 name="description"
-                placeholder="What should the world remember about them?"
+                onChange={(event) => setFactionDescriptionLength(event.currentTarget.value.length)}
+                placeholder="What should others know about this faction?"
               />
+              <span
+                className="mt-1 block text-right text-[11px] text-slate-500"
+                id="faction-description-count"
+              >
+                {factionDescriptionLength} / 1000 characters
+              </span>
             </label>
             <p className="text-xs leading-5 text-slate-500">
               New factions begin with balanced core stats. You can shape them through world
@@ -1124,57 +1715,310 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
             </p>
             <button
               className="w-full rounded-xl bg-emerald-500 px-4 py-3 text-sm font-bold text-on-accent disabled:opacity-60"
-              disabled={busy}
+              disabled={busy || factionImageUploading || Boolean(factionImageError)}
               type="submit"
             >
-              {busy ? 'Adding…' : 'Add faction'}
+              {factionImageUploading ? 'Preparing image…' : busy ? 'Adding…' : 'Add faction'}
             </button>
           </form>
         </Modal>
       )}
 
       {selectedFaction && (
-        <Modal onClose={() => setSelectedFaction(null)} title={selectedFaction.name}>
-          <div className="space-y-5">
-            <div className="flex flex-wrap gap-2">
-              <span className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-300">
-                {selectedFaction.alignment || 'Unaligned'}
-              </span>
-              <span className="rounded-lg border border-border-accent/15 bg-amber-400/5 px-3 py-2 text-xs text-amber-200">
-                Wealth {selectedFaction.wealth}
-              </span>
-              <span className="rounded-lg border border-emerald-400/15 bg-emerald-400/5 px-3 py-2 text-xs text-emerald-200">
-                Manpower {selectedFaction.manpower}
-              </span>
-              <span className="rounded-lg border border-violet-400/15 bg-violet-400/5 px-3 py-2 text-xs text-violet-200">
-                Influence {selectedFaction.influence}
-              </span>
-            </div>
-            <div className="space-y-3">
-              <StatBar color="bg-emerald-500" label="Territory" value={selectedFaction.territory} />
-              <StatBar color="bg-violet-500" label="Power" value={selectedFaction.power} />
-            </div>
-            <p className="text-sm leading-6 text-slate-400">
-              {selectedFaction.description || 'No lore has been recorded for this faction yet.'}
-            </p>
-            <div>
-              <h3 className="mb-3 text-xs font-bold uppercase tracking-[0.15em] text-slate-500">
-                Events affecting this faction
-              </h3>
-              <div className="max-h-48 space-y-2 overflow-y-auto">
-                {factionEvents.length === 0 ? (
-                  <p className="text-sm text-slate-500">No related events yet.</p>
+        <Modal
+          headerActions={
+            !factionEditMode ? (
+              <button
+                aria-label="Edit faction"
+                className="rounded-lg p-2 text-slate-500 transition hover:bg-elevated hover:text-amber-200"
+                onClick={beginFactionEdit}
+                title="Edit faction"
+                type="button"
+              >
+                <svg aria-hidden="true" className="h-4 w-4" fill="none" viewBox="0 0 24 24">
+                  <path
+                    d="m14.5 6.5 3 3M4 20l4.25-.9L19 8.35a2.12 2.12 0 0 0-3-3L5.25 16.1 4 20Z"
+                    stroke="currentColor"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="1.7"
+                  />
+                </svg>
+              </button>
+            ) : null
+          }
+          onClose={() => {
+            cancelFactionEdit();
+            setSelectedFaction(null);
+          }}
+          title={factionEditMode ? `Edit ${selectedFaction.name}` : selectedFaction.name}
+          wide
+        >
+          {factionEditMode && factionEditDraft ? (
+            <form
+              className="space-y-5"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void saveFactionEdits();
+              }}
+            >
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="block text-sm text-slate-300">
+                  Faction name
+                  <input
+                    autoFocus
+                    className={inputClass}
+                    maxLength={120}
+                    onChange={(event) => updateFactionDraft('name', event.currentTarget.value)}
+                    required
+                    value={factionEditDraft.name}
+                  />
+                </label>
+                <label className="block text-sm text-slate-300">
+                  Alignment
+                  <select
+                    className={inputClass}
+                    onChange={(event) => updateFactionDraft('alignment', event.currentTarget.value)}
+                    required
+                    value={factionEditDraft.alignment}
+                  >
+                    {dndAlignments.map((alignment) => (
+                      <option className="bg-slate-900" key={alignment} value={alignment}>
+                        {alignment}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <label className="block text-sm text-slate-300">
+                Description
+                <textarea
+                  className={`${inputClass} min-h-20 resize-y`}
+                  maxLength={1000}
+                  onChange={(event) =>
+                    updateFactionDraft('description', event.currentTarget.value)
+                  }
+                  value={factionEditDraft.description}
+                />
+                <span className="mt-1 block text-right text-[11px] text-slate-500">
+                  {factionEditDraft.description.length} / 1000 characters
+                </span>
+              </label>
+
+              <section aria-label="Faction stats" className="space-y-4">
+                <h3 className="text-xs font-bold uppercase tracking-[0.15em] text-slate-500">
+                  Faction stats
+                </h3>
+                {getFactionStats({ ...selectedFaction, ...factionEditDraft }).map((stat) => (
+                  <label className="block" key={stat.field}>
+                    <span className="mb-1 flex items-center justify-between text-xs text-slate-300">
+                      <span>{stat.label}</span>
+                      <span className="tabular-nums text-slate-400">{stat.value}%</span>
+                    </span>
+                    <input
+                      aria-label={stat.label}
+                      className={`w-full cursor-pointer ${stat.sliderColor}`}
+                      max={100}
+                      min={0}
+                      onChange={(event) =>
+                        updateFactionDraft(
+                          stat.field,
+                          Number(event.currentTarget.value),
+                        )
+                      }
+                      type="range"
+                      value={stat.value}
+                    />
+                  </label>
+                ))}
+              </section>
+
+              <section className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h3 className="text-xs font-bold uppercase tracking-[0.15em] text-slate-500">
+                    Faction image
+                  </h3>
+                  <div aria-label="Faction image source" className="flex rounded-lg border border-slate-700 bg-slate-950 p-1" role="group">
+                    {(['link', 'upload'] as const).map((mode) => (
+                      <button
+                        aria-pressed={factionEditDraft.imageMode === mode}
+                        className={`rounded-md px-3 py-1.5 text-xs font-medium ${
+                          factionEditDraft.imageMode === mode
+                            ? 'bg-elevated text-amber-100'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                        key={mode}
+                        onClick={() => selectFactionEditImageMode(mode)}
+                        type="button"
+                      >
+                        {mode === 'link' ? 'Image link' : 'Upload'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {factionEditDraft.imageMode === 'link' ? (
+                  <label className="block text-sm text-slate-300">
+                    Image URL
+                    <input
+                      className={inputClass}
+                      maxLength={500}
+                      onChange={(event) => {
+                        updateFactionDraft('imageUrl', event.currentTarget.value);
+                        updateFactionDraft('clearImage', false);
+                      }}
+                      placeholder="https://example.com/crest.jpg"
+                      type="url"
+                      value={factionEditDraft.imageUrl}
+                    />
+                  </label>
                 ) : (
-                  factionEvents.map((event) => (
-                    <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3" key={event.id}>
-                      <p className="text-sm font-medium text-slate-200">{event.title}</p>
-                      <p className="mt-1 text-xs text-slate-600">{formatTime(event.occurredAt)}</p>
-                    </div>
-                  ))
+                  <div className="space-y-2">
+                    <input
+                      accept="image/jpeg,image/png,image/webp,image/gif"
+                      aria-label="Upload replacement faction image"
+                      className="block w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-xs text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-elevated file:px-3 file:py-2 file:text-xs file:font-semibold file:text-amber-100 hover:file:bg-slate-700"
+                      disabled={factionEditImageProcessing}
+                      onChange={(event) => void handleFactionEditImageChange(event)}
+                      type="file"
+                    />
+                    <p className="text-[11px] leading-5 text-slate-500">
+                      JPG, PNG, WebP, or GIF up to 5 MB. Images are resized and optimized before
+                      saving.
+                    </p>
+                  </div>
                 )}
+                {factionEditImageError && (
+                  <p className="text-xs text-rose-300" role="alert">
+                    {factionEditImageError}
+                  </p>
+                )}
+                <div className="flex items-center gap-3 rounded-xl border border-slate-700 bg-slate-950/70 p-2">
+                  {factionEditImagePreview && factionEditDraft.image ? (
+                    <img
+                      alt=""
+                      className="h-16 w-16 rounded-lg object-cover"
+                      src={factionEditImagePreview}
+                    />
+                  ) : factionEditDraft.clearImage ? (
+                    <div className="grid h-16 w-16 place-items-center rounded-lg border border-slate-700 font-serif text-3xl text-amber-300/70">
+                      ✦
+                    </div>
+                  ) : (
+                    <FactionImage
+                      className="h-16 w-16 rounded-lg object-cover"
+                      fallbackClassName="grid h-16 w-16 place-items-center rounded-lg border border-slate-700 font-serif text-3xl text-amber-300/70"
+                      imageUrl={
+                        factionEditDraft.imageMode === 'link' && factionEditDraft.imageUrl
+                          ? factionEditDraft.imageUrl
+                          : selectedFaction.imageUrl
+                      }
+                      token={token}
+                    />
+                  )}
+                  <div className="min-w-0 flex-1 text-xs text-slate-400">
+                    {factionEditDraft.image
+                      ? 'Replacement image ready'
+                      : factionEditDraft.clearImage
+                        ? 'Image will be removed'
+                        : 'Current faction image'}
+                  </div>
+                  <button
+                    className="shrink-0 rounded-lg border border-rose-500/25 px-2.5 py-1.5 text-[11px] font-semibold text-rose-300 transition hover:bg-rose-500/10 disabled:cursor-not-allowed disabled:opacity-40"
+                    disabled={
+                      !selectedFaction.imageUrl &&
+                      !factionEditDraft.image &&
+                      !factionEditDraft.imageUrl
+                    }
+                    onClick={() => {
+                      setFactionEditDraft((current) =>
+                        current
+                          ? {
+                              ...current,
+                              image: null,
+                              imageMode: 'link',
+                              imageUrl: '',
+                              clearImage: true,
+                            }
+                          : current,
+                      );
+                    }}
+                    type="button"
+                  >
+                    Remove
+                  </button>
+                </div>
+              </section>
+
+              <div className="flex justify-end gap-3 border-t border-slate-800 pt-4">
+                <button
+                  className="rounded-lg border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-300 hover:bg-elevated disabled:opacity-50"
+                  disabled={factionEditSaving}
+                  onClick={cancelFactionEdit}
+                  type="button"
+                >
+                  Cancel
+                </button>
+                <button
+                  className="rounded-lg bg-accent-primary px-4 py-2.5 text-sm font-bold text-on-accent disabled:cursor-not-allowed disabled:opacity-50"
+                  disabled={
+                    !isFactionEditDraftDirty(selectedFaction, factionEditDraft) ||
+                    factionEditSaving ||
+                    factionEditImageProcessing ||
+                    Boolean(factionEditImageError)
+                  }
+                  type="submit"
+                >
+                  {factionEditSaving ? 'Saving…' : 'Save edits'}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center gap-3">
+                <FactionImage
+                  className="h-20 w-20 rounded-xl object-cover"
+                  fallbackClassName="grid h-20 w-20 place-items-center rounded-xl border border-slate-700 font-serif text-4xl text-amber-300/70"
+                  imageUrl={selectedFaction.imageUrl}
+                  token={token}
+                />
+                <span className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-300">
+                  {selectedFaction.alignment || 'True Neutral'}
+                </span>
+              </div>
+              <div className="space-y-3">
+                {getFactionStats(selectedFaction).map((stat) => (
+                  <StatBar
+                    color={stat.color}
+                    key={stat.label}
+                    label={stat.label}
+                    value={stat.value}
+                  />
+                ))}
+              </div>
+              <p className="text-sm leading-6 text-slate-400">
+                {selectedFaction.description || 'No description has been recorded for this faction yet.'}
+              </p>
+              <div>
+                <h3 className="mb-3 text-xs font-bold uppercase tracking-[0.15em] text-slate-500">
+                  Events affecting this faction
+                </h3>
+                <div className="max-h-48 space-y-2 overflow-y-auto">
+                  {factionEvents.length === 0 ? (
+                    <p className="text-sm text-slate-500">No related events yet.</p>
+                  ) : (
+                    factionEvents.map((event) => (
+                      <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3" key={event.id}>
+                        <p className="text-sm font-medium text-slate-200">{event.title}</p>
+                        <p className="mt-1 text-xs text-slate-600">{formatTime(event.occurredAt)}</p>
+                      </div>
+                    ))
+                  )}
+                </div>
               </div>
             </div>
-          </div>
+          )}
         </Modal>
       )}
     </div>

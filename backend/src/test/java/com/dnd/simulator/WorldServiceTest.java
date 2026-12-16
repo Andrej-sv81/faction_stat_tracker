@@ -16,6 +16,7 @@ import com.dnd.simulator.repository.SimulationLogRepository;
 import com.dnd.simulator.repository.WorldEventRepository;
 import com.dnd.simulator.repository.WorldRepository;
 import com.dnd.simulator.service.WorldService;
+import com.dnd.simulator.service.FactionImageStorageService;
 import java.util.NoSuchElementException;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,6 +29,7 @@ class WorldServiceTest {
   private FactionRepository factions;
   private WorldEventRepository events;
   private SimulationLogRepository logs;
+  private FactionImageStorageService images;
   private WorldService service;
 
   @BeforeEach
@@ -37,7 +39,8 @@ class WorldServiceTest {
     factions = mock(FactionRepository.class);
     events = mock(WorldEventRepository.class);
     logs = mock(SimulationLogRepository.class);
-    service = new WorldService(worlds, users, factions, events, logs);
+    images = mock(FactionImageStorageService.class);
+    service = new WorldService(worlds, users, factions, events, logs, images);
   }
 
   @Test

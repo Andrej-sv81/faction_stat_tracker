@@ -8,13 +8,18 @@ public final class ApiDtos {
 
   public record FactionRequest(
       @NotBlank @Size(max = 120) String name,
-      @Size(max = 60) String alignment,
+      @NotBlank
+          @Size(max = 60)
+          @Pattern(
+              regexp =
+                  "^(Lawful Good|Neutral Good|Chaotic Good|Lawful Neutral|True Neutral|Chaotic Neutral|Lawful Evil|Neutral Evil|Chaotic Evil)$")
+          String alignment,
       @Min(0) @Max(100) int power,
       @Min(0) @Max(100) int wealth,
       @Min(0) @Max(100) int manpower,
       @Min(0) @Max(100) int influence,
       @Min(0) @Max(100) int territory,
-      @Size(max = 500) String imageUrl,
+      @Size(max = 200_000) String imageUrl,
       @Size(max = 1000) String description,
       @PositiveOrZero Long version) {}
 
@@ -33,6 +38,12 @@ public final class ApiDtos {
       @PositiveOrZero Long version) {}
 
   public record EventTypeResponse(String code, String name, String domain, String description) {}
+
+  public record EventTriggerRequest(
+      @Size(max = 120) String category,
+      @Size(max = 120) String targetFactionId,
+      @Size(max = 120) String secondTargetFactionId,
+      @Min(1) @Max(5) Integer severity) {}
 
   public record SimulationControlRequest(
       @Min(1) @Max(1440) int intervalMinutes,
