@@ -15,7 +15,7 @@ func main() {
 	worldID := flag.String("world", "", "World ID to simulate")
 	token := flag.String("token", os.Getenv("FACTION_STAT_TRACKER_TOKEN"), "Bearer access token")
 	intervalMinutes := flag.Int("interval-minutes", 5, "Minutes between events (1-1440)")
-	severity := flag.Int("severity", 3, "Event stat-change multiplier (1-5)")
+	severity := flag.Float64("severity", 1, "Event stat-change multiplier (0.5 or 1-5)")
 	flag.Parse()
 
 	if *worldID == "" {

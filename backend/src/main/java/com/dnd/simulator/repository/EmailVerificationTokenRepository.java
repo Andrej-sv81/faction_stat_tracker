@@ -13,6 +13,8 @@ public interface EmailVerificationTokenRepository
     extends JpaRepository<EmailVerificationToken, String> {
   List<EmailVerificationToken> findByUser_IdAndConsumedAtIsNull(String userId);
 
+  void deleteByUser_Id(String userId);
+
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query(
       "select token from EmailVerificationToken token "

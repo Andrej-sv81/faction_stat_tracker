@@ -34,12 +34,12 @@ func TestAPIClientTriggersBackendRandomSimulationWithCSRF(t *testing.T) {
 				t.Errorf("missing CSRF header: %q", request.Header.Get("X-XSRF-TOKEN"))
 			}
 			var body struct {
-				Severity int `json:"severity"`
+				Severity float64 `json:"severity"`
 			}
 			if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
 				t.Errorf("decode simulation request: %v", err)
-			} else if body.Severity != 4 {
-				t.Errorf("severity = %d, want 4", body.Severity)
+			} else if body.Severity != 0.5 {
+				t.Errorf("severity = %v, want 0.5", body.Severity)
 			}
 			_, _ = writer.Write([]byte(`{"eventCreated":true,"message":"House Veyr"}`))
 		default:
@@ -52,7 +52,7 @@ func TestAPIClientTriggersBackendRandomSimulationWithCSRF(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	message, err := client.CreateRandomEvent(context.Background(), 4)
+	message, err := client.CreateRandomEvent(context.Background(), 0.5)
 	if err != nil {
 		t.Fatalf("CreateRandomEvent returned error: %v", err)
 	}
@@ -72,8 +72,8 @@ func TestRunSupportsPausePlayAndIntervalCommands(t *testing.T) {
 		context.Background(),
 		client,
 		time.Minute,
-		3,
-		strings.NewReader("interval 2\nseverity 4\nstatus\nplay\npause\nquit\n"),
+		1.0,
+		strings.NewReader("interval 2\nseverity 0.5\nstatus\nplay\npause\nquit\n"),
 		&output,
 	)
 	if err != nil {
@@ -82,8 +82,8 @@ func TestRunSupportsPausePlayAndIntervalCommands(t *testing.T) {
 
 	for _, expected := range []string{
 		"Interval set to 2 minutes.",
-		"Severity set to 4×.",
-		"Status: paused; interval: 2m0s; severity: 4×.",
+		"Severity set to 0.5×.",
+		"Status: paused; interval: 2m0s; severity: 0.5×.",
 		"Playing; first event in 2m0s.",
 		"Paused.",
 	} {
@@ -104,13 +104,15 @@ func TestValidateIntervalRequiresOneTo1440Minutes(t *testing.T) {
 	}
 }
 
-func TestValidateSeverityRequiresOneToFive(t *testing.T) {
-	for _, severity := range []int{0, 6} {
+func TestValidateSeverityAcceptsHalfOrWholeLevels(t *testing.T) {
+	for _, severity := range []float64{0, 0.75, 1.5, 5.5, 6} {
 		if err := validateSeverity(severity); err == nil {
-			t.Errorf("validateSeverity(%d) should fail", severity)
+			t.Errorf("validateSeverity(%v) should fail", severity)
 		}
 	}
-	if err := validateSeverity(3); err != nil {
-		t.Errorf("validateSeverity(3) returned error: %v", err)
+	for _, severity := range []float64{0.5, 1, 5} {
+		if err := validateSeverity(severity); err != nil {
+			t.Errorf("validateSeverity(%v) returned error: %v", severity, err)
+		}
 	}
 }

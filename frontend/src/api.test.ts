@@ -134,7 +134,7 @@ describe('frontend API client', () => {
     const status = {
       running: true,
       intervalMinutes: 5,
-      severity: 3,
+      severity: 0.5,
       lastError: null,
     };
     fetchMock
@@ -145,7 +145,7 @@ describe('frontend API client', () => {
       .mockResolvedValueOnce(jsonResponse({ ...status, running: false }));
 
     await expect(api.simulationStatus('world/1', 'access-value')).resolves.toEqual(status);
-    await api.startSimulation('world/1', 5, 4, 'access-value');
+    await api.startSimulation('world/1', 5, 0.5, 'access-value');
     await api.stopSimulation('world/1', 'access-value');
 
     const [statusUrl, statusOptions] = fetchMock.mock.calls[0];
@@ -158,7 +158,7 @@ describe('frontend API client', () => {
     expect(startOptions?.method).toBe('POST');
     expect(JSON.parse(String(startOptions?.body))).toEqual({
       intervalMinutes: 5,
-      severity: 4,
+      severity: 0.5,
     });
     expect(new Headers(startOptions?.headers).get('X-XSRF-TOKEN')).toBe('csrf-value');
 
@@ -182,7 +182,7 @@ describe('frontend API client', () => {
         category: 'Warfare & Security',
         targetFactionId: 'faction-1',
         secondTargetFactionId: 'RANDOM',
-        severity: 2,
+        severity: 0.5,
       },
       'access-value',
     );
@@ -200,7 +200,7 @@ describe('frontend API client', () => {
       category: 'Warfare & Security',
       targetFactionId: 'faction-1',
       secondTargetFactionId: 'RANDOM',
-      severity: 2,
+      severity: 0.5,
     });
     expect(new Headers(eventOptions?.headers).get('X-XSRF-TOKEN')).toBe('csrf-value');
   });
@@ -233,6 +233,47 @@ describe('frontend API client', () => {
     expect(deleteOptions?.method).toBe('DELETE');
     expect(new Headers(deleteOptions?.headers).get('Authorization')).toBe('Bearer access-value');
     expect(new Headers(deleteOptions?.headers).get('X-XSRF-TOKEN')).toBe('csrf-value');
+  });
+
+  it('deletes the authenticated account with CSRF protection', async () => {
+    fetchMock
+      .mockResolvedValueOnce(csrfResponse())
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+    await expect(api.deleteAccount('access-value')).resolves.toBeUndefined();
+
+    const [deleteUrl, deleteOptions] = fetchMock.mock.calls[1];
+    expect(String(deleteUrl)).toBe('http://localhost:8080/api/auth/account');
+    expect(deleteOptions?.method).toBe('DELETE');
+    expect(new Headers(deleteOptions?.headers).get('Authorization')).toBe('Bearer access-value');
+    expect(new Headers(deleteOptions?.headers).get('X-XSRF-TOKEN')).toBe('csrf-value');
+  });
+
+  it('deletes factions and events using encoded IDs and CSRF protection', async () => {
+    fetchMock
+      .mockResolvedValueOnce(csrfResponse())
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(csrfResponse())
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+    await expect(api.deleteFaction('world/1', 'faction/1', 'access-value')).resolves.toBeUndefined();
+    await expect(api.deleteEvent('world/1', 'event/1', 'access-value')).resolves.toBeUndefined();
+
+    const [factionUrl, factionOptions] = fetchMock.mock.calls[1];
+    expect(String(factionUrl)).toBe(
+      'http://localhost:8080/api/worlds/world%2F1/factions/faction%2F1',
+    );
+    expect(factionOptions?.method).toBe('DELETE');
+    expect(new Headers(factionOptions?.headers).get('Authorization')).toBe('Bearer access-value');
+    expect(new Headers(factionOptions?.headers).get('X-XSRF-TOKEN')).toBe('csrf-value');
+
+    const [eventUrl, eventOptions] = fetchMock.mock.calls[3];
+    expect(String(eventUrl)).toBe(
+      'http://localhost:8080/api/worlds/world%2F1/events/event%2F1',
+    );
+    expect(eventOptions?.method).toBe('DELETE');
+    expect(new Headers(eventOptions?.headers).get('Authorization')).toBe('Bearer access-value');
+    expect(new Headers(eventOptions?.headers).get('X-XSRF-TOKEN')).toBe('csrf-value');
   });
 
   it('creates a faction with an image using an authenticated multipart request', async () => {

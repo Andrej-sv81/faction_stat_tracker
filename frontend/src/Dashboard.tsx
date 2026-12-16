@@ -167,11 +167,13 @@ function FactionImage({
   token,
   className,
   fallbackClassName,
+  bannerLayout = false,
 }: {
   imageUrl: string | null;
   token: string;
   className: string;
   fallbackClassName: string;
+  bannerLayout?: boolean;
 }) {
   const [imageFailed, setImageFailed] = useState(false);
   const [imageSource, setImageSource] = useState(
@@ -206,6 +208,35 @@ function FactionImage({
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [imageUrl, token]);
+
+  if (bannerLayout) {
+    return (
+      <div className={className}>
+        {imageSource && !imageFailed ? (
+          <>
+            <img
+              alt=""
+              className="absolute inset-0 h-full w-full scale-110 object-cover opacity-30 blur-[1px]"
+              onError={() => setImageFailed(true)}
+              src={imageSource}
+            />
+            <div className="absolute inset-y-0 left-4 grid place-items-center">
+              <div className="grid h-20 w-20 place-items-center overflow-hidden rounded-xl border border-amber-400/30 bg-slate-950/85 p-2 shadow-lg shadow-black/30">
+                <img
+                  alt=""
+                  className="block h-14 w-14 max-h-full max-w-full object-contain"
+                  onError={() => setImageFailed(true)}
+                  src={imageSource}
+                />
+              </div>
+            </div>
+          </>
+        ) : (
+          <div className={fallbackClassName}>✦</div>
+        )}
+      </div>
+    );
+  }
 
   return imageSource && !imageFailed ? (
     <img alt="" className={className} onError={() => setImageFailed(true)} src={imageSource} />
@@ -268,9 +299,10 @@ function FactionCard({
           Release to place
         </span>
       )}
-      <div className="faction-banner relative -mx-4 -mt-4 mb-4 h-20 overflow-hidden border-b border-slate-800">
+      <div className="faction-banner relative -mx-4 -mt-4 mb-4 h-28 overflow-hidden border-b border-slate-800 bg-gradient-to-r from-slate-800 via-slate-900 to-slate-950">
         <FactionImage
-          className="h-full w-full object-cover opacity-65 transition duration-300 group-hover:scale-105"
+          bannerLayout
+          className="absolute inset-0 transition duration-300 group-hover:scale-[1.02]"
           fallbackClassName="grid h-full place-items-center font-serif text-4xl text-amber-300/70"
           imageUrl={faction.imageUrl}
           token={token}
@@ -454,7 +486,12 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
   const [factionEditImageProcessing, setFactionEditImageProcessing] = useState(false);
   const [factionEditImageError, setFactionEditImageError] = useState('');
   const [factionEditImagePreview, setFactionEditImagePreview] = useState('');
-  const [modal, setModal] = useState<'world' | 'edit-world' | 'delete-world' | 'faction' | null>(null);
+  const [modal, setModal] = useState<
+    'world' | 'edit-world' | 'delete-world' | 'delete-faction' | 'faction' | null
+  >(null);
+  const [worldDeleteConfirmation, setWorldDeleteConfirmation] = useState('');
+  const [factionDeleteConfirmation, setFactionDeleteConfirmation] = useState('');
+  const [eventDeletingId, setEventDeletingId] = useState('');
   const [loadingWorlds, setLoadingWorlds] = useState(true);
   const [loadingSnapshot, setLoadingSnapshot] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -465,7 +502,7 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
   const [eventCategory, setEventCategory] = useState('Random');
   const [eventFactionId, setEventFactionId] = useState(randomFactionOption);
   const [eventSecondFactionId, setEventSecondFactionId] = useState('');
-  const [eventSeverity, setEventSeverity] = useState('3');
+  const [eventSeverity, setEventSeverity] = useState('1');
   const [factionImageMode, setFactionImageMode] = useState<'link' | 'upload'>('link');
   const [uploadedFactionImage, setUploadedFactionImage] = useState<Blob | null>(null);
   const [uploadedFactionImagePreview, setUploadedFactionImagePreview] = useState('');
@@ -474,7 +511,7 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
   const [factionImageUploading, setFactionImageUploading] = useState(false);
   const [factionImageError, setFactionImageError] = useState('');
   const [intervalMinutes, setIntervalMinutes] = useState('5');
-  const [simulationSeverity, setSimulationSeverity] = useState('3');
+  const [simulationSeverity, setSimulationSeverity] = useState('1');
   const [refreshKey, setRefreshKey] = useState(0);
   const [preferences, setPreferences] = useState<Preferences>(loadPreferences);
 
@@ -533,6 +570,11 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
     try {
       const current = await api.getWorld(worldId, token);
       setSnapshot(current);
+      setSelectedFaction((selected) =>
+        selected
+          ? current.factions.find((faction) => faction.id === selected.id) ?? null
+          : null,
+      );
     } catch (reason) {
       reportDashboardError('Could not load this world.', reason);
     } finally {
@@ -719,7 +761,13 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
   }
 
   async function deleteWorld() {
-    if (!worldId) return;
+    if (
+      !worldId ||
+      !snapshot ||
+      worldDeleteConfirmation.trim() !== snapshot.world.name
+    ) {
+      return;
+    }
     const deletedWorldId = worldId;
     setBusy(true);
     try {
@@ -730,11 +778,56 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
       setSnapshot(null);
       setLoadingSnapshot(remainingWorlds.length > 0);
       setSimulationStatus(null);
+      setWorldDeleteConfirmation('');
       setModal(null);
     } catch (reason) {
       reportDashboardError('Could not delete this world.', reason);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function deleteFaction() {
+    if (
+      !worldId ||
+      !selectedFaction ||
+      factionDeleteConfirmation.trim() !== selectedFaction.name
+    ) {
+      return;
+    }
+    const deletedFactionId = selectedFaction.id;
+    setBusy(true);
+    try {
+      await api.deleteFaction(worldId, deletedFactionId, token);
+      setSnapshot((current) =>
+        current
+          ? {
+              ...current,
+              factions: current.factions.filter((faction) => faction.id !== deletedFactionId),
+            }
+          : current,
+      );
+      setSelectedFaction(null);
+      setFactionDeleteConfirmation('');
+      setModal(null);
+      setRefreshKey((key) => key + 1);
+    } catch (reason) {
+      reportDashboardError('Could not delete this faction.', reason);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteFactionHistoryEvent(eventId: string) {
+    if (!worldId || !selectedFaction || eventDeletingId) return;
+    setEventDeletingId(eventId);
+    try {
+      await api.deleteEvent(worldId, eventId, token);
+      setRefreshKey((key) => key + 1);
+    } catch (reason) {
+      reportDashboardError('Could not delete this event.', reason);
+    } finally {
+      setEventDeletingId('');
     }
   }
 
@@ -752,6 +845,7 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
     setFactionEditDraft(makeFactionEditDraft(selectedFaction));
     setFactionEditImageError('');
     setFactionEditMode(true);
+    setFactionDeleteConfirmation('');
   }
 
   function cancelFactionEdit() {
@@ -964,8 +1058,8 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
       return;
     }
     const severity = Number(simulationSeverity);
-    if (!Number.isInteger(severity) || severity < 1 || severity > 5) {
-      reportDashboardError('Choose an event severity from 1 to 5.');
+    if (severity !== 0.5 && (!Number.isInteger(severity) || severity < 1 || severity > 5)) {
+      reportDashboardError('Choose a severity of 0.5 or a whole number from 1 to 5.');
       return;
     }
 
@@ -975,6 +1069,7 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
       setSimulationStatus(status);
       setIntervalMinutes(String(status.intervalMinutes));
       setSimulationSeverity(String(status.severity));
+      setRefreshKey((key) => key + 1);
     } catch (reason) {
       reportDashboardError('Could not start periodic simulation.', reason);
     } finally {
@@ -1016,6 +1111,9 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
                 onChange={(event) => {
                   setWorldId(event.target.value);
                   setSnapshot(null);
+                  setSelectedFaction(null);
+                  setWorldDeleteConfirmation('');
+                  setFactionDeleteConfirmation('');
                   setLoadingSnapshot(true);
                   setModal(null);
                 }}
@@ -1066,7 +1164,10 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
             <button
               className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/20 disabled:opacity-50"
               disabled={busy}
-              onClick={() => setModal('delete-world')}
+              onClick={() => {
+                setWorldDeleteConfirmation('');
+                setModal('delete-world');
+              }}
               type="button"
             >
               Delete
@@ -1248,7 +1349,10 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
                       reorderFaction(sourceId, faction.id);
                       setDropTargetFactionId('');
                     }}
-                    onSelect={() => setSelectedFaction(faction)}
+                    onSelect={() => {
+                      setFactionDeleteConfirmation('');
+                      setSelectedFaction(faction);
+                    }}
                     showDescription={preferences.showFactionDescriptions}
 
                   />
@@ -1345,7 +1449,7 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
                     onChange={(event) => setEventSeverity(event.target.value)}
                     value={eventSeverity}
                   >
-                    {[1, 2, 3, 4, 5].map((severity) => (
+                    {[0.5, 1, 2, 3, 4, 5].map((severity) => (
                       <option className="bg-slate-900" key={severity} value={severity}>
                         {severity}× stat changes
                       </option>
@@ -1409,7 +1513,7 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
                   onChange={(event) => setSimulationSeverity(event.target.value)}
                   value={simulationSeverity}
                 >
-                  {[1, 2, 3, 4, 5].map((severity) => (
+                  {[0.5, 1, 2, 3, 4, 5].map((severity) => (
                     <option className="bg-slate-900" key={severity} value={severity}>
                       {severity}×
                     </option>
@@ -1545,24 +1649,43 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
       )}
 
       {modal === 'delete-world' && snapshot?.world.id === worldId && (
-        <Modal onClose={() => setModal(null)} title="Delete this world?">
+        <Modal
+          onClose={() => {
+            setWorldDeleteConfirmation('');
+            setModal(null);
+          }}
+          title="Delete this world?"
+        >
           <div className="space-y-5">
             <p className="text-sm leading-6 text-slate-300">
               This permanently deletes <strong className="text-slate-100">{snapshot.world.name}</strong>,
               all its factions, events, and chronicle entries. This cannot be undone.
             </p>
+            <label className="block text-sm text-slate-300">
+              Type <strong className="text-slate-100">{snapshot.world.name}</strong> to confirm
+              <input
+                autoComplete="off"
+                aria-label="World deletion confirmation"
+                className={inputClass}
+                onChange={(event) => setWorldDeleteConfirmation(event.currentTarget.value)}
+                value={worldDeleteConfirmation}
+              />
+            </label>
             <div className="flex justify-end gap-3">
               <button
                 className="rounded-lg border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-300 hover:bg-elevated"
                 disabled={busy}
-                onClick={() => setModal(null)}
+                onClick={() => {
+                  setWorldDeleteConfirmation('');
+                  setModal(null);
+                }}
                 type="button"
               >
                 Cancel
               </button>
               <button
                 className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-4 py-2.5 text-sm font-bold text-rose-200 hover:bg-rose-500/25 disabled:opacity-60"
-                disabled={busy}
+                disabled={busy || worldDeleteConfirmation.trim() !== snapshot.world.name}
                 onClick={() => void deleteWorld()}
                 type="button"
               >
@@ -1724,7 +1847,7 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
         </Modal>
       )}
 
-      {selectedFaction && (
+      {selectedFaction && modal !== 'delete-faction' && (
         <Modal
           headerActions={
             !factionEditMode ? (
@@ -1750,6 +1873,8 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
           onClose={() => {
             cancelFactionEdit();
             setSelectedFaction(null);
+            setFactionDeleteConfirmation('');
+            setModal(null);
           }}
           title={factionEditMode ? `Edit ${selectedFaction.name}` : selectedFaction.name}
           wide
@@ -1951,27 +2076,40 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
                 </div>
               </section>
 
-              <div className="flex justify-end gap-3 border-t border-slate-800 pt-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 pt-4">
                 <button
-                  className="rounded-lg border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-300 hover:bg-elevated disabled:opacity-50"
-                  disabled={factionEditSaving}
-                  onClick={cancelFactionEdit}
+                  className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-sm font-semibold text-rose-200 transition hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+                  disabled={busy || factionEditSaving || factionEditImageProcessing}
+                  onClick={() => {
+                    setFactionDeleteConfirmation('');
+                    setModal('delete-faction');
+                  }}
                   type="button"
                 >
-                  Cancel
+                  Delete faction
                 </button>
-                <button
-                  className="rounded-lg bg-accent-primary px-4 py-2.5 text-sm font-bold text-on-accent disabled:cursor-not-allowed disabled:opacity-50"
-                  disabled={
-                    !isFactionEditDraftDirty(selectedFaction, factionEditDraft) ||
-                    factionEditSaving ||
-                    factionEditImageProcessing ||
-                    Boolean(factionEditImageError)
-                  }
-                  type="submit"
-                >
-                  {factionEditSaving ? 'Saving…' : 'Save edits'}
-                </button>
+                <div className="flex justify-end gap-3">
+                  <button
+                    className="rounded-lg border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-300 hover:bg-elevated disabled:opacity-50"
+                    disabled={factionEditSaving}
+                    onClick={cancelFactionEdit}
+                    type="button"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    className="rounded-lg bg-accent-primary px-4 py-2.5 text-sm font-bold text-on-accent disabled:cursor-not-allowed disabled:opacity-50"
+                    disabled={
+                      !isFactionEditDraftDirty(selectedFaction, factionEditDraft) ||
+                      factionEditSaving ||
+                      factionEditImageProcessing ||
+                      Boolean(factionEditImageError)
+                    }
+                    type="submit"
+                  >
+                    {factionEditSaving ? 'Saving…' : 'Save edits'}
+                  </button>
+                </div>
               </div>
             </form>
           ) : (
@@ -2009,16 +2147,83 @@ export default function Dashboard({ navbarTarget, token }: DashboardProps) {
                     <p className="text-sm text-slate-500">No related events yet.</p>
                   ) : (
                     factionEvents.map((event) => (
-                      <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3" key={event.id}>
-                        <p className="text-sm font-medium text-slate-200">{event.title}</p>
-                        <p className="mt-1 text-xs text-slate-600">{formatTime(event.occurredAt)}</p>
-                      </div>
+                      <article
+                        className="rounded-lg border border-slate-800 bg-slate-950/60 p-3"
+                        key={event.id}
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <p className="min-w-0 text-sm font-medium text-slate-200">{event.title}</p>
+                          <button
+                            aria-label={`Delete event ${event.title}`}
+                            className="shrink-0 rounded-md px-2 py-1 text-[10px] font-semibold text-rose-300 transition hover:bg-rose-500/10 disabled:cursor-not-allowed disabled:opacity-50"
+                            disabled={Boolean(eventDeletingId)}
+                            onClick={() => void deleteFactionHistoryEvent(event.id)}
+                            type="button"
+                          >
+                            {eventDeletingId === event.id ? 'Deleting…' : 'Delete'}
+                          </button>
+                        </div>
+                        <p className="mt-1 whitespace-pre-wrap text-xs leading-5 text-slate-400">
+                          {event.details || 'No event description.'}
+                        </p>
+                        <p className="mt-2 text-[10px] text-slate-600">{formatTime(event.occurredAt)}</p>
+                      </article>
                     ))
                   )}
                 </div>
               </div>
             </div>
           )}
+        </Modal>
+      )}
+
+      {modal === 'delete-faction' && selectedFaction && (
+        <Modal
+          onClose={() => {
+            setFactionDeleteConfirmation('');
+            setModal(null);
+          }}
+          title="Delete this faction?"
+        >
+          <div className="space-y-5">
+            <p className="text-sm leading-6 text-slate-300">
+              This permanently deletes{' '}
+              <strong className="text-slate-100">{selectedFaction.name}</strong> and its history.
+              This cannot be undone.
+            </p>
+            <label className="block text-sm text-slate-300">
+              Type <strong className="text-slate-100">{selectedFaction.name}</strong> to confirm
+              <input
+                autoComplete="off"
+                autoFocus
+                aria-label="Faction deletion confirmation"
+                className={inputClass}
+                onChange={(event) => setFactionDeleteConfirmation(event.currentTarget.value)}
+                value={factionDeleteConfirmation}
+              />
+            </label>
+            <div className="flex justify-end gap-3">
+              <button
+                className="rounded-lg border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-300 hover:bg-elevated"
+                disabled={busy}
+                onClick={() => {
+                  setFactionDeleteConfirmation('');
+                  setModal(null);
+                }}
+                type="button"
+              >
+                Cancel
+              </button>
+              <button
+                className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-4 py-2.5 text-sm font-bold text-rose-200 hover:bg-rose-500/25 disabled:opacity-60"
+                disabled={busy || factionDeleteConfirmation.trim() !== selectedFaction.name}
+                onClick={() => void deleteFaction()}
+                type="button"
+              >
+                {busy ? 'Deleting…' : 'Delete faction'}
+              </button>
+            </div>
+          </div>
         </Modal>
       )}
     </div>

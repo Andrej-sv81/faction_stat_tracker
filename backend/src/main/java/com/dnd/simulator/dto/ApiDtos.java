@@ -34,7 +34,7 @@ public final class ApiDtos {
       @Min(-100) @Max(100) int influenceDelta,
       @Min(-20) @Max(20) int territoryDelta,
       @Size(max = 2000) String details,
-      @Min(1) @Max(5) Integer severity,
+      Double severity,
       @PositiveOrZero Long version) {}
 
   public record EventTypeResponse(String code, String name, String domain, String description) {}
@@ -43,15 +43,15 @@ public final class ApiDtos {
       @Size(max = 120) String category,
       @Size(max = 120) String targetFactionId,
       @Size(max = 120) String secondTargetFactionId,
-      @Min(1) @Max(5) Integer severity) {}
+      Double severity) {}
 
   public record SimulationControlRequest(
       @Min(1) @Max(1440) int intervalMinutes,
-      @Min(1) @Max(5) int severity) {}
+      double severity) {}
 
   public record SimulationStatusResponse(
       boolean running,
       int intervalMinutes,
-      int severity,
+      double severity,
       String lastError) {}
 }

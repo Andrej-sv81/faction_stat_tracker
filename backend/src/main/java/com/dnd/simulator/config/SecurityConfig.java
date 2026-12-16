@@ -11,6 +11,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
+import org.springframework.http.HttpMethod;
 import org.springframework.web.cors.*;
 
 @Configuration
@@ -53,7 +54,9 @@ public class SecurityConfig {
                     SessionCreationPolicy.STATELESS))
         .authorizeHttpRequests(
             authorization ->
-                authorization.requestMatchers("/api/auth/**", "/actuator/health")
+                authorization.requestMatchers(HttpMethod.DELETE, "/api/auth/account")
+                    .authenticated()
+                    .requestMatchers("/api/auth/**", "/actuator/health")
                     .permitAll()
                     .anyRequest()
                     .authenticated())

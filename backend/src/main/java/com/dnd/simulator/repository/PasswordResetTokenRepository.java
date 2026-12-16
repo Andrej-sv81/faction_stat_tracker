@@ -12,6 +12,8 @@ import jakarta.persistence.LockModeType;
 public interface PasswordResetTokenRepository extends JpaRepository<PasswordResetToken, String> {
   List<PasswordResetToken> findByUser_IdAndConsumedAtIsNull(String userId);
 
+  void deleteByUser_Id(String userId);
+
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query(
       "select token from PasswordResetToken token "

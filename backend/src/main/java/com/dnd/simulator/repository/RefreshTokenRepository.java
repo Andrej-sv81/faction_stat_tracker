@@ -11,4 +11,6 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Stri
   List<RefreshToken> findByFamilyId(String familyId);
 
   List<RefreshToken> findByUser_IdAndRevokedAtIsNull(String userId);
+
+  void deleteByUser_Id(String userId);
 }

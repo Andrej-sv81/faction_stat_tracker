@@ -42,7 +42,7 @@ class WorldEventServiceTest {
                   "title": "A pact is signed",
                   "type": "ALLIANCE",
                   "targetFactionId": "faction-1",
-                  "severity": 4,
+                  "severity": 0.5,
                   "powerDelta": 0,
                   "wealthDelta": 5,
                   "manpowerDelta": 0,
@@ -53,7 +53,7 @@ class WorldEventServiceTest {
             ApiDtos.EventRequest.class);
 
     assertEquals("ALLIANCE", request.type());
-    assertEquals(4, request.severity());
+    assertEquals(0.5, request.severity(), 0.0);
   }
 
   @Test
@@ -102,12 +102,12 @@ class WorldEventServiceTest {
             0,
             0,
             "An artifact is found.",
-            4,
+            0.5,
             null);
 
     WorldEvent created = service.createForWorld(world, request);
 
-    assertEquals(4, created.getSeverity());
+    assertEquals(0.5, created.getSeverity(), 0.0);
   }
 
   @Test
@@ -172,11 +172,11 @@ class WorldEventServiceTest {
     assertEquals("Politics, Diplomacy & Leadership", savedEvent.getCategory());
     assertEquals("faction-1", savedEvent.getTargetFactionId());
     assertNull(savedEvent.getSecondTargetFactionId());
-    assertEquals(3, savedEvent.getSeverity());
+    assertEquals(1, savedEvent.getSeverity(), 0.0);
     assertEquals("House Veyr signs a mutual-defense pact.", savedEvent.getDetails());
-    assertEquals(6, savedEvent.getPowerDelta());
-    assertEquals(12, savedEvent.getManpowerDelta());
-    assertEquals(9, savedEvent.getInfluenceDelta());
+    assertEquals(2, savedEvent.getPowerDelta());
+    assertEquals(4, savedEvent.getManpowerDelta());
+    assertEquals(3, savedEvent.getInfluenceDelta());
     assertEquals(0, savedEvent.getWealthDelta());
   }
 
@@ -198,9 +198,9 @@ class WorldEventServiceTest {
             "Warfare & Security",
             2,
             "{faction_1} and {faction_2} contest the mountain pass.",
-            0,
-            -6,
-            -2,
+            5,
+            -5,
+            -3,
             0,
             0);
     when(worlds.get("world-1", "user-1")).thenReturn(world);
@@ -242,7 +242,7 @@ class WorldEventServiceTest {
         "world-1",
         "user-1",
         new ApiDtos.EventTriggerRequest(
-            "Warfare & Security", "faction-1", "RANDOM", 2));
+            "Warfare & Security", "faction-1", "RANDOM", 0.5));
 
     var eventCaptor = org.mockito.ArgumentCaptor.forClass(WorldEvent.class);
     verify(eventRepository).save(eventCaptor.capture());
@@ -253,11 +253,120 @@ class WorldEventServiceTest {
     assertEquals(
         "House Veyr and The Ashen Compact contest the mountain pass.",
         created.getDetails());
-    assertEquals(2, created.getSeverity());
-    assertEquals(-12, created.getManpowerDelta());
-    assertEquals(-4, created.getWealthDelta());
-    verify(first).setManpower(-12);
-    verify(second).setManpower(-12);
+    assertEquals(0.5, created.getSeverity(), 0.0);
+    assertEquals(3, created.getPowerDelta());
+    assertEquals(-3, created.getManpowerDelta());
+    assertEquals(-2, created.getWealthDelta());
+    verify(first).setPower(3);
+    verify(second).setPower(3);
+    verify(first).setManpower(-3);
+    verify(second).setManpower(-3);
+    verify(first).setWealth(-2);
+    verify(second).setWealth(-2);
+  }
+
+  @Test
+  void deletingAnEventReversesItsChangesForEachTargetFaction() {
+    WorldService worlds = mock(WorldService.class);
+    FactionRepository factions = mock(FactionRepository.class);
+    WorldEventRepository events = mock(WorldEventRepository.class);
+    EventTypeRepository eventTypes = mock(EventTypeRepository.class);
+    SimulationLogRepository logs = mock(SimulationLogRepository.class);
+    World world = mock(World.class);
+    Faction first = mock(Faction.class);
+    Faction second = mock(Faction.class);
+    EventType type = new EventType("CONFLICT", "Conflict", "War", "A battle.");
+    WorldEvent event = new WorldEvent("A battle", type, "faction-1", "A battle occurred.", world);
+    event.setSecondTargetFactionId("faction-2");
+    event.setPowerDelta(5);
+    event.setWealthDelta(-4);
+    event.setManpowerDelta(3);
+    event.setInfluenceDelta(-2);
+    event.setTerritoryDelta(1);
+    when(worlds.get("world-1", "user-1")).thenReturn(world);
+    when(events.findByIdAndWorldId("event-1", "world-1")).thenReturn(Optional.of(event));
+    when(factions.findByIdAndWorldId("faction-1", "world-1"))
+        .thenReturn(Optional.of(first));
+    when(factions.findByIdAndWorldId("faction-2", "world-1"))
+        .thenReturn(Optional.of(second));
+    when(first.getPower()).thenReturn(50);
+    when(first.getWealth()).thenReturn(50);
+    when(first.getManpower()).thenReturn(50);
+    when(first.getInfluence()).thenReturn(50);
+    when(first.getTerritory()).thenReturn(50);
+    when(second.getPower()).thenReturn(60);
+    when(second.getWealth()).thenReturn(60);
+    when(second.getManpower()).thenReturn(60);
+    when(second.getInfluence()).thenReturn(60);
+    when(second.getTerritory()).thenReturn(60);
+    WorldEventService service = new WorldEventService(worlds, factions, events, eventTypes, logs);
+
+    service.deleteEvent("world-1", "event-1", "user-1");
+
+    verify(first).setPower(45);
+    verify(first).setWealth(54);
+    verify(first).setManpower(47);
+    verify(first).setInfluence(52);
+    verify(first).setTerritory(49);
+    verify(second).setPower(55);
+    verify(second).setWealth(64);
+    verify(second).setManpower(57);
+    verify(second).setInfluence(62);
+    verify(second).setTerritory(59);
+    verify(factions, org.mockito.Mockito.times(2)).save(any(Faction.class));
+    verify(logs).deleteByWorldIdAndMessageStartingWith("world-1", "A battle");
+    verify(events).delete(event);
+  }
+
+  @Test
+  void deletingANewEventRestoresItsSavedPreEventStats() {
+    WorldService worlds = mock(WorldService.class);
+    FactionRepository factions = mock(FactionRepository.class);
+    WorldEventRepository events = mock(WorldEventRepository.class);
+    EventTypeRepository eventTypes = mock(EventTypeRepository.class);
+    SimulationLogRepository logs = mock(SimulationLogRepository.class);
+    World world = mock(World.class);
+    Faction faction = mock(Faction.class);
+    EventType type = new EventType("DISCOVERY", "Discovery", "Knowledge", "A discovery.");
+    when(worlds.get("world-1", "user-1")).thenReturn(world);
+    when(world.getId()).thenReturn("world-1");
+    when(faction.getId()).thenReturn("faction-1");
+    when(faction.getName()).thenReturn("House Veyr");
+    when(faction.getPower()).thenReturn(95);
+    when(faction.getWealth()).thenReturn(50);
+    when(faction.getManpower()).thenReturn(50);
+    when(faction.getInfluence()).thenReturn(50);
+    when(faction.getTerritory()).thenReturn(50);
+    when(faction.getWorld()).thenReturn(world);
+    when(eventTypes.findByCodeAndEnabledTrue("DISCOVERY")).thenReturn(Optional.of(type));
+    when(factions.findByIdAndWorldId("faction-1", "world-1"))
+        .thenReturn(Optional.of(faction));
+    when(events.save(any(WorldEvent.class)))
+        .thenAnswer(invocation -> invocation.getArgument(0));
+    WorldEventService service = new WorldEventService(worlds, factions, events, eventTypes, logs);
+    ApiDtos.EventRequest request =
+        new ApiDtos.EventRequest(
+            "A discovery",
+            "DISCOVERY",
+            "faction-1",
+            null,
+            10,
+            0,
+            0,
+            0,
+            0,
+            "A discovery raises arcane power.",
+            1.0,
+            null);
+
+    WorldEvent created = service.createEvent("world-1", request, "user-1");
+    when(events.findByIdAndWorldId("event-1", "world-1")).thenReturn(Optional.of(created));
+
+    service.deleteEvent("world-1", "event-1", "user-1");
+
+    verify(faction).setPower(105);
+    verify(faction).setPower(95);
+    verify(events).delete(created);
   }
 
   @Test

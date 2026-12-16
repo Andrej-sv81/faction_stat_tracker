@@ -16,7 +16,7 @@ import org.springframework.stereotype.Service;
 public class WorldSimulationScheduler {
   private static final Logger logger = LoggerFactory.getLogger(WorldSimulationScheduler.class);
   private static final int DEFAULT_INTERVAL_MINUTES = 5;
-  private static final int DEFAULT_SEVERITY = 3;
+  private static final double DEFAULT_SEVERITY = 1;
 
   private final WorldService worlds;
   private final WorldSimulationService simulations;
@@ -48,13 +48,14 @@ public class WorldSimulationScheduler {
     }
 
     SimulationJob job = new SimulationJob(ownerId, request.intervalMinutes(), request.severity());
+    jobs.put(worldId, job);
+    runTurn(worldId, job);
     job.future =
         executor.scheduleWithFixedDelay(
             () -> runTurn(worldId, job),
             request.intervalMinutes(),
             request.intervalMinutes(),
             TimeUnit.MINUTES);
-    jobs.put(worldId, job);
     return job.status();
   }
 
@@ -104,13 +105,11 @@ public class WorldSimulationScheduler {
     if (request.intervalMinutes() < 1 || request.intervalMinutes() > 1440) {
       throw new IllegalArgumentException("Simulation interval must be between 1 and 1440 minutes");
     }
-    if (request.severity() < 1 || request.severity() > 5) {
-      throw new IllegalArgumentException("Simulation severity must be between 1 and 5");
-    }
+    EventSeverity.validate(request.severity());
   }
 
   private ApiDtos.SimulationStatusResponse stoppedStatus(
-      int intervalMinutes, int severity, String lastError) {
+      int intervalMinutes, double severity, String lastError) {
     return new ApiDtos.SimulationStatusResponse(false, intervalMinutes, severity, lastError);
   }
 
@@ -129,11 +128,11 @@ public class WorldSimulationScheduler {
   private final class SimulationJob {
     private final String ownerId;
     private final int intervalMinutes;
-    private final int severity;
+    private final double severity;
     private volatile String lastError;
     private ScheduledFuture<?> future;
 
-    private SimulationJob(String ownerId, int intervalMinutes, int severity) {
+    private SimulationJob(String ownerId, int intervalMinutes, double severity) {
       this.ownerId = ownerId;
       this.intervalMinutes = intervalMinutes;
       this.severity = severity;

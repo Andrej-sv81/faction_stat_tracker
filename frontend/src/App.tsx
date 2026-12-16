@@ -4,6 +4,11 @@ import { api, ApiError, TokenPair } from './api';
 import Dashboard from './Dashboard';
 import { loadPreferences, type ThemeMode } from './preferences';
 import SettingsPage from './SettingsPage';
+import WelcomeTutorial from './WelcomeTutorial';
+import {
+  rememberWelcomeTutorialDismissal,
+  shouldShowWelcomeTutorial,
+} from './onboarding';
 
 interface Session extends TokenPair {
   expiresAt: number;
@@ -34,6 +39,18 @@ export default function App() {
   const [authNotice, setAuthNotice] = useState('');
   const [screen, setScreen] = useState<Screen>('dashboard');
   const [logoutBusy, setLogoutBusy] = useState(false);
+  const [welcomeTutorialOpen, setWelcomeTutorialOpen] = useState(false);
+  const [dontShowTutorialAgain, setDontShowTutorialAgain] = useState(false);
+
+  useEffect(() => {
+    if (!session) {
+      setWelcomeTutorialOpen(false);
+      return;
+    }
+
+    setDontShowTutorialAgain(false);
+    setWelcomeTutorialOpen(shouldShowWelcomeTutorial(session.email));
+  }, [session?.email]);
 
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -93,6 +110,13 @@ export default function App() {
     setScreen('dashboard');
   }
 
+  function closeWelcomeTutorial() {
+    if (dontShowTutorialAgain && session) {
+      rememberWelcomeTutorialDismissal(session.email);
+    }
+    setWelcomeTutorialOpen(false);
+  }
+
   async function logout() {
     if (!session) return;
     setLogoutBusy(true);
@@ -108,6 +132,16 @@ export default function App() {
     } finally {
       setLogoutBusy(false);
     }
+  }
+
+  async function deleteAccount() {
+    if (!session) return;
+    await api.deleteAccount(session.accessToken);
+    window.history.replaceState(null, '', '/');
+    setAuthPath('/');
+    setSession(null);
+    setAuthNotice('Your account and its data have been deleted.');
+    setScreen('dashboard');
   }
 
   if (booting) {
@@ -223,10 +257,21 @@ export default function App() {
         {screen === 'dashboard' ? (
           <Dashboard navbarTarget={worldNavbarTarget} token={session.accessToken} />
         ) : (
-          <SettingsPage email={session.email} onThemeChange={setTheme} />
+          <SettingsPage
+            email={session.email}
+            onDeleteAccount={deleteAccount}
+            onThemeChange={setTheme}
+          />
         )}
       </main>
       <div className="pointer-events-none fixed bottom-[-10rem] left-1/3 h-72 w-72 rounded-full bg-amber-600/5 blur-3xl" />
+      {welcomeTutorialOpen && (
+        <WelcomeTutorial
+          dontShowAgain={dontShowTutorialAgain}
+          onClose={closeWelcomeTutorial}
+          onDontShowAgainChange={setDontShowTutorialAgain}
+        />
+      )}
     </div>
   );
 }

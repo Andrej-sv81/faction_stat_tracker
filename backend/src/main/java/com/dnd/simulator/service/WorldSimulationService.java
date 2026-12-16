@@ -19,7 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class WorldSimulationService {
   private static final String RANDOM = "RANDOM";
-  private static final int DEFAULT_SEVERITY = 3;
+  private static final double DEFAULT_SEVERITY = 1;
 
   private final WorldService worlds;
   private final FactionService factions;
@@ -47,8 +47,8 @@ public class WorldSimulationService {
   }
 
   @Transactional
-  public Map<String, Object> simulate(String worldId, String ownerId, int severity) {
-    validateSeverity(severity);
+  public Map<String, Object> simulate(String worldId, String ownerId, double severity) {
+    EventSeverity.validate(severity);
     World world = worlds.get(worldId, ownerId);
     List<Faction> available = factions.findByWorldId(worldId);
     if (available.isEmpty()) {
@@ -76,8 +76,8 @@ public class WorldSimulationService {
     if (available.isEmpty()) {
       throw new IllegalArgumentException("Add at least one faction before triggering an event");
     }
-    int severity = request.severity() == null ? DEFAULT_SEVERITY : request.severity();
-    validateSeverity(severity);
+    double severity = request.severity() == null ? DEFAULT_SEVERITY : request.severity();
+    EventSeverity.validate(severity);
 
     String secondChoice = normalizeFactionChoice(request.secondTargetFactionId());
     int factionCount = secondChoice == null ? 1 : 2;
@@ -126,7 +126,7 @@ public class WorldSimulationService {
       EventTemplate template,
       Faction first,
       Faction second,
-      int severity) {
+      double severity) {
     EventType type =
         events.enabledTypes().stream()
             .filter(eventType -> eventType.getDomain().equals(template.getCategory()))
@@ -146,11 +146,11 @@ public class WorldSimulationService {
             type.getCode(),
             first.getId(),
             second == null ? null : second.getId(),
-            template.getArcanePowerDelta() * severity,
-            template.getWealthDelta() * severity,
-            template.getManpowerDelta() * severity,
-            template.getPoliticalPowerDelta() * severity,
-            template.getTerritoryDelta() * severity,
+            EventSeverity.scaleDelta(template.getArcanePowerDelta(), severity),
+            EventSeverity.scaleDelta(template.getWealthDelta(), severity),
+            EventSeverity.scaleDelta(template.getManpowerDelta(), severity),
+            EventSeverity.scaleDelta(template.getPoliticalPowerDelta(), severity),
+            EventSeverity.scaleDelta(template.getTerritoryDelta(), severity),
             description,
             severity,
             null);
@@ -198,9 +198,4 @@ public class WorldSimulationService {
     return factionId == null || factionId.isBlank() ? null : factionId.strip();
   }
 
-  private void validateSeverity(int severity) {
-    if (severity < 1 || severity > 5) {
-      throw new IllegalArgumentException("Event severity must be between 1 and 5");
-    }
-  }
 }

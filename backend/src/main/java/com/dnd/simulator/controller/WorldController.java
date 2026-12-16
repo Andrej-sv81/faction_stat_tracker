@@ -185,7 +185,7 @@ public class WorldController {
             && (request.targetFactionId() == null || request.targetFactionId().isBlank())
             && (request.secondTargetFactionId() == null
                 || request.secondTargetFactionId().isBlank()))) {
-      int severity = request == null || request.severity() == null ? 3 : request.severity();
+      double severity = request == null || request.severity() == null ? 1 : request.severity();
       return ResponseEntity.ok(simulations.simulate(id, userId(authentication), severity));
     }
     return ResponseEntity.ok(

@@ -26,13 +26,15 @@ Event types are stored in the `event_types` table and seeded from `backend/src/m
 
 Generated events are loaded into the `event_templates` database table from `backend/src/main/resources/event_templates.csv` at API startup. The CSV is the source of truth: add or edit rows there, then rebuild/redeploy and restart the API to reload the catalog. Its columns are `category`, `faction_count`, `template`, and deltas for arcane power, manpower, wealth, political power, and territory. Categories must match the domains in `faction_event_categories.csv`; `faction_count` is `1` or `2`; use `{faction_1}` and, for two-faction entries, `{faction_2}` in the narrative. Deltas are signed changes, and each two-faction row applies the same five deltas to both factions. Stat values remain bounded by the existing faction-stat limits.
 
-The dashboard's **Trigger event** controls can select any category or Random, a specific or random first faction, an optional specific or random second faction, and a severity from 1 to 5 (default 3). The selected severity multiplies every template stat delta before it is applied to each participant. `GET /api/worlds/{id}/event-categories` returns the categories in the loaded template catalog. The template is selected from entries matching the chosen category and number of participants. Dashboard random turns, Java scheduled turns, and the Go runner all choose from the same eligible template catalog.
+The dashboard's **Trigger event** controls can select any category or Random, a specific or random first faction, an optional specific or random second faction, and a severity of 0.5 or a whole number from 1 to 5 (default 1). The selected severity multiplies every template stat delta before it is applied to each participant. Since faction stats are whole numbers, fractional results are rounded to the nearest whole point, with exact halves rounded away from zero. `GET /api/worlds/{id}/event-categories` returns the categories in the loaded template catalog. The template is selected from entries matching the chosen category and number of participants. Dashboard random turns, Java scheduled turns, and the Go runner all choose from the same eligible template catalog.
+
+Faction details include the event description and actions to remove an event. Removing an event restores the saved pre-event stats for its affected factions.
 
 Faction and event responses include a `version`. Include that value in faction and event `PUT` requests. Updates with a stale version return `409 Conflict`; reload the resource before retrying.
 
 ### Dashboard periodic simulation
 
-The dashboard's periodic simulation controls start one scheduled random turn for the selected world. Choose an interval from 1 to 1440 minutes and a severity from 1 to 5; the first turn runs after the selected interval. The dashboard refreshes the world snapshot while the schedule is active so generated events appear in the chronicle. Stop the schedule from the same controls or sign out to stop all schedules owned by that user; a turn already in progress may still finish.
+The dashboard's periodic simulation controls start one scheduled random turn for the selected world immediately, then repeat at the chosen interval. Choose an interval from 1 to 1440 minutes and a severity of 0.5 or a whole number from 1 to 5. The dashboard refreshes the world snapshot while the schedule is active so generated events appear in the chronicle. Stop the schedule from the same controls or sign out to stop all schedules owned by that user; a turn already in progress may still finish.
 
 Schedules run in the Java API process, are scoped to the authenticated owner and world, and are not persisted. They stop if the API restarts, and a multi-instance deployment runs schedules only in the instance that received the start request. Users can run schedules independently for worlds they own.
 
@@ -55,15 +57,15 @@ Example event request:
 
 ### Go world simulation runner
 
-The Go runner requests random turns from the authenticated Java API, so it uses the same database-backed event templates as dashboard and scheduled turns. It starts paused; use `play`, `pause`, `interval <minutes>`, `severity <1-5>`, and `status` in its console. The interval, severity, and play state live in the runner process and reset when it exits.
+The Go runner requests random turns from the authenticated Java API, so it uses the same database-backed event templates as dashboard and scheduled turns. It starts paused; use `play`, `pause`, `interval <minutes>`, `severity <0.5|1-5>`, and `status` in its console. The interval, severity, and play state live in the runner process and reset when it exits.
 
 ```powershell
 cd tools\world-simulation
 $env:FACTION_STAT_TRACKER_TOKEN = "<access-token>"
-go run . -world <world-id> -interval-minutes 5 -severity 3
+go run . -world <world-id> -interval-minutes 5 -severity 1
 ```
 
-The runner supports intervals from 1 to 1440 minutes, severity multipliers from 1 to 5, and requires an access token with permission to read and update the selected world.
+The runner supports intervals from 1 to 1440 minutes, severity 0.5 or whole-number multipliers from 1 to 5, and requires an access token with permission to read and update the selected world.
 
 ### Password reset
 

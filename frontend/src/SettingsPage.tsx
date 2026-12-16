@@ -12,12 +12,21 @@ const panelClass =
 
 interface SettingsPageProps {
   email: string;
+  onDeleteAccount: () => Promise<void>;
   onThemeChange: (theme: ThemeMode) => void;
 }
 
-export default function SettingsPage({ email, onThemeChange }: SettingsPageProps) {
+export default function SettingsPage({
+  email,
+  onDeleteAccount,
+  onThemeChange,
+}: SettingsPageProps) {
   const [preferences, setPreferences] = useState<Preferences>(loadPreferences);
   const [savedNotice, setSavedNotice] = useState('');
+  const [deleteAccountOpen, setDeleteAccountOpen] = useState(false);
+  const [deleteAccountConfirmation, setDeleteAccountConfirmation] = useState('');
+  const [deleteAccountBusy, setDeleteAccountBusy] = useState(false);
+  const [deleteAccountError, setDeleteAccountError] = useState('');
 
   function update<K extends keyof Preferences>(key: K, value: Preferences[K]) {
     const updated = { ...preferences, [key]: value };
@@ -38,6 +47,25 @@ export default function SettingsPage({ email, onThemeChange }: SettingsPageProps
       setSavedNotice('Preferences restored and saved.');
     } catch {
       setSavedNotice('Could not save preferences in this browser.');
+    }
+  }
+
+  function closeDeleteAccountConfirmation() {
+    setDeleteAccountOpen(false);
+    setDeleteAccountConfirmation('');
+    setDeleteAccountError('');
+  }
+
+  async function confirmAccountDeletion() {
+    setDeleteAccountBusy(true);
+    setDeleteAccountError('');
+    try {
+      await onDeleteAccount();
+    } catch (reason) {
+      setDeleteAccountError(
+        reason instanceof Error ? reason.message : 'Could not delete the account.',
+      );
+      setDeleteAccountBusy(false);
     }
   }
 
@@ -95,6 +123,29 @@ export default function SettingsPage({ email, onThemeChange }: SettingsPageProps
           </div>
         </section>
 
+        <section className={`${panelClass} border-rose-500/20`}>
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 className="font-serif text-lg text-rose-200">Delete account</h2>
+              <p className="mt-1 max-w-xl text-xs leading-5 text-slate-500">
+                Permanently remove your account, worlds, factions, and chronicle history.
+                This action cannot be undone.
+              </p>
+            </div>
+            <button
+              className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/20"
+              onClick={() => {
+                setDeleteAccountConfirmation('');
+                setDeleteAccountError('');
+                setDeleteAccountOpen(true);
+              }}
+              type="button"
+            >
+              Delete account
+            </button>
+          </div>
+        </section>
+
         <section className={panelClass}>
           <div className="mb-5">
             <h2 className="font-serif text-lg text-slate-100">Dashboard display</h2>
@@ -149,6 +200,64 @@ export default function SettingsPage({ email, onThemeChange }: SettingsPageProps
           </button>
         </div>
       </div>
+
+      {deleteAccountOpen && (
+        <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-slate-950/80 p-4 backdrop-blur-md">
+          <section
+            aria-labelledby="delete-account-title"
+            aria-modal="true"
+            className="my-auto w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl shadow-black/50"
+            role="dialog"
+          >
+            <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-rose-300">
+              Permanent action
+            </p>
+            <h2 className="mt-1 font-serif text-2xl text-slate-100" id="delete-account-title">
+              Delete this account?
+            </h2>
+            <div className="mt-4 space-y-4">
+              <p className="text-sm leading-6 text-slate-300">
+                This permanently deletes your account and all its worlds, factions, events, and
+                chronicle entries. This cannot be undone.
+              </p>
+              <label className="block text-sm text-slate-300">
+                Type <strong className="text-slate-100">{email}</strong> to confirm
+                <input
+                  autoComplete="off"
+                  autoFocus
+                  aria-label="Account deletion confirmation"
+                  className="mt-2 w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-sm text-slate-100 outline-none transition placeholder:text-slate-600 focus:border-border-accent focus:ring-2 focus:ring-amber-400/15"
+                  onChange={(event) => setDeleteAccountConfirmation(event.currentTarget.value)}
+                  value={deleteAccountConfirmation}
+                />
+              </label>
+              {deleteAccountError && (
+                <p className="text-sm text-rose-300" role="alert">
+                  {deleteAccountError}
+                </p>
+              )}
+              <div className="flex justify-end gap-3">
+                <button
+                  className="rounded-lg border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-300 hover:bg-elevated disabled:opacity-50"
+                  disabled={deleteAccountBusy}
+                  onClick={closeDeleteAccountConfirmation}
+                  type="button"
+                >
+                  Cancel
+                </button>
+                <button
+                  className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-4 py-2.5 text-sm font-bold text-rose-200 hover:bg-rose-500/25 disabled:cursor-not-allowed disabled:opacity-60"
+                  disabled={deleteAccountBusy || deleteAccountConfirmation.trim() !== email}
+                  onClick={() => void confirmAccountDeletion()}
+                  type="button"
+                >
+                  {deleteAccountBusy ? 'Deleting…' : 'Delete account'}
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

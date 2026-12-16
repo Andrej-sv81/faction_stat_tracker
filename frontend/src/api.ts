@@ -224,6 +224,11 @@ export const api = {
       method: 'POST',
       token,
     }),
+  deleteAccount: (token: string) =>
+    request<void>('/api/auth/account', {
+      method: 'DELETE',
+      token,
+    }),
   requestPasswordReset: (email: string) =>
     request<void>('/api/auth/password-reset/request', {
       method: 'POST',
@@ -254,6 +259,11 @@ export const api = {
       method: 'DELETE',
       token,
     }),
+  deleteFaction: (worldId: string, factionId: string, token: string) =>
+    request<void>(
+      `/api/worlds/${encodeURIComponent(worldId)}/factions/${encodeURIComponent(factionId)}`,
+      { method: 'DELETE', token },
+    ),
   createFaction: (worldId: string, faction: FactionCreateRequest, token: string) =>
     request<Faction>(`/api/worlds/${encodeURIComponent(worldId)}/factions`, {
       method: 'POST',
@@ -325,6 +335,11 @@ export const api = {
       body: trigger,
       token,
     }),
+  deleteEvent: (worldId: string, eventId: string, token: string) =>
+    request<void>(
+      `/api/worlds/${encodeURIComponent(worldId)}/events/${encodeURIComponent(eventId)}`,
+      { method: 'DELETE', token },
+    ),
   eventCategories: (worldId: string, token: string) =>
     request<string[]>(`/api/worlds/${encodeURIComponent(worldId)}/event-categories`, {
       token,

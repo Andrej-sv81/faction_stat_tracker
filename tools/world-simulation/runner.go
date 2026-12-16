@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -19,8 +20,8 @@ import (
 const (
 	minimumInterval = time.Minute
 	maximumInterval = 24 * time.Hour
-	minimumSeverity = 1
-	maximumSeverity = 5
+	minimumSeverity = 0.5
+	maximumSeverity = 5.0
 )
 
 type APIClient struct {
@@ -72,7 +73,7 @@ func (c *APIClient) SetToken(token string) {
 	c.token = token
 }
 
-func (c *APIClient) CreateRandomEvent(ctx context.Context, severity int) (string, error) {
+func (c *APIClient) CreateRandomEvent(ctx context.Context, severity float64) (string, error) {
 	if err := validateSeverity(severity); err != nil {
 		return "", err
 	}
@@ -86,7 +87,7 @@ func (c *APIClient) CreateRandomEvent(ctx context.Context, severity int) (string
 		http.MethodPost,
 		worldPath+"/simulate",
 		struct {
-			Severity int `json:"severity"`
+			Severity float64 `json:"severity"`
 		}{Severity: severity},
 		&result,
 	); err != nil {
@@ -167,18 +168,21 @@ func validateInterval(interval time.Duration) error {
 	return nil
 }
 
-func validateSeverity(severity int) error {
-	if severity < minimumSeverity || severity > maximumSeverity {
-		return fmt.Errorf("severity must be between %d and %d", minimumSeverity, maximumSeverity)
+func validateSeverity(severity float64) error {
+	if !math.IsNaN(severity) &&
+		!math.IsInf(severity, 0) &&
+		(severity == minimumSeverity ||
+			(severity >= 1 && severity <= maximumSeverity && math.Trunc(severity) == severity)) {
+		return nil
 	}
-	return nil
+	return fmt.Errorf("severity must be 0.5 or a whole number from 1 to 5")
 }
 
 func Run(
 	ctx context.Context,
 	client *APIClient,
 	interval time.Duration,
-	severity int,
+	severity float64,
 	input io.Reader,
 	output io.Writer,
 ) error {
@@ -201,7 +205,7 @@ func Run(
 	var timerChannel <-chan time.Time
 	running := false
 
-	fmt.Fprintln(output, "Commands: play, pause, interval <minutes>, severity <1-5>, status, token <access-token>, quit")
+	fmt.Fprintln(output, "Commands: play, pause, interval <minutes>, severity <0.5|1-5>, status, token <access-token>, quit")
 	for {
 		select {
 		case <-ctx.Done():
@@ -250,12 +254,12 @@ func Run(
 				fmt.Fprintf(output, "Interval set to %d minutes.\n", minutes)
 			case "severity":
 				if len(parts) != 2 {
-					fmt.Fprintln(output, "Usage: severity <1-5>")
+					fmt.Fprintln(output, "Usage: severity <0.5|1-5>")
 					continue
 				}
-				updated, err := strconv.Atoi(parts[1])
+				updated, err := strconv.ParseFloat(parts[1], 64)
 				if err != nil {
-					fmt.Fprintln(output, "Severity must be a whole number from 1 to 5.")
+					fmt.Fprintln(output, "Severity must be 0.5 or a whole number from 1 to 5.")
 					continue
 				}
 				if err := validateSeverity(updated); err != nil {
@@ -263,13 +267,13 @@ func Run(
 					continue
 				}
 				severity = updated
-				fmt.Fprintf(output, "Severity set to %d×.\n", severity)
+				fmt.Fprintf(output, "Severity set to %s×.\n", formatSeverity(severity))
 			case "status":
 				state := "paused"
 				if running {
 					state = "playing"
 				}
-				fmt.Fprintf(output, "Status: %s; interval: %s; severity: %d×.\n", state, interval, severity)
+				fmt.Fprintf(output, "Status: %s; interval: %s; severity: %s×.\n", state, interval, formatSeverity(severity))
 			case "token":
 				if len(parts) != 2 {
 					fmt.Fprintln(output, "Usage: token <access-token>")
@@ -303,6 +307,10 @@ func Run(
 			}
 		}
 	}
+}
+
+func formatSeverity(severity float64) string {
+	return strconv.FormatFloat(severity, 'f', -1, 64)
 }
 
 func resetTimer(timer *time.Timer, duration time.Duration, timerChannel *<-chan time.Time) {

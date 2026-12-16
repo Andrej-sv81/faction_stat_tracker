@@ -2,6 +2,7 @@ package com.dnd.simulator.service;
 
 import com.dnd.simulator.dto.ApiDtos;
 import com.dnd.simulator.entity.EventType;
+import com.dnd.simulator.entity.EventFactionSnapshot;
 import com.dnd.simulator.entity.Faction;
 import com.dnd.simulator.entity.World;
 import com.dnd.simulator.entity.WorldEvent;
@@ -89,8 +90,11 @@ public class WorldEventService {
       event.setSeverity(request.severity());
     }
     event.setSecondTargetFactionId(request.secondTargetFactionId());
+    event.getFactionSnapshots().clear();
+    event.setImpactSnapshotRecorded(true);
     targets.forEach(
         target -> {
+          event.getFactionSnapshots().add(new EventFactionSnapshot(target));
           target.setPower(target.getPower() + request.powerDelta());
           target.setWealth(target.getWealth() + request.wealthDelta());
           target.setManpower(target.getManpower() + request.manpowerDelta());
@@ -108,13 +112,14 @@ public class WorldEventService {
             request.wealthDelta(),
             request.influenceDelta(),
             request.territoryDelta());
-    logs.save(new SimulationLog(event.getTitle() + " — " + changes, world));
-    return events.save(event);
+    WorldEvent savedEvent = events.save(event);
+    logs.save(new SimulationLog(savedEvent.getTitle() + " — " + changes, world));
+    return savedEvent;
   }
 
   private void validateEventTargets(ApiDtos.EventRequest request) {
-    if (request.severity() != null && (request.severity() < 1 || request.severity() > 5)) {
-      throw new IllegalArgumentException("Event severity must be between 1 and 5");
+    if (request.severity() != null) {
+      EventSeverity.validate(request.severity());
     }
     boolean hasPrimaryTarget =
         request.targetFactionId() != null && !request.targetFactionId().isBlank();
@@ -203,16 +208,7 @@ public class WorldEventService {
     if (!request.version().equals(old.getVersion())) {
       throw new ObjectOptimisticLockingFailureException(WorldEvent.class, eventId);
     }
-    priorTargets(old, worldId)
-        .forEach(
-            target -> {
-              target.setPower(target.getPower() - old.getPowerDelta());
-              target.setWealth(target.getWealth() - old.getWealthDelta());
-              target.setManpower(target.getManpower() - old.getManpowerDelta());
-              target.setInfluence(target.getInfluence() - old.getInfluenceDelta());
-              target.setTerritory(target.getTerritory() - old.getTerritoryDelta());
-              factions.save(target);
-            });
+    reverseEventImpact(old, worldId);
     old.setTitle(request.title());
     old.setType(type);
     old.setTargetFactionId(request.targetFactionId());
@@ -223,9 +219,38 @@ public class WorldEventService {
   @Transactional
   public void deleteEvent(String worldId, String eventId, String ownerId) {
     worlds.get(worldId, ownerId);
-    events.delete(
+    WorldEvent event =
         events
             .findByIdAndWorldId(eventId, worldId)
-            .orElseThrow(() -> new NoSuchElementException("Event not found")));
+            .orElseThrow(() -> new NoSuchElementException("Event not found"));
+    reverseEventImpact(event, worldId);
+    logs.deleteByWorldIdAndMessageStartingWith(worldId, event.getTitle());
+    events.delete(event);
+  }
+
+  private void reverseEventImpact(WorldEvent event, String worldId) {
+    if (event.isImpactSnapshotRecorded()) {
+      event.getFactionSnapshots().forEach(
+          snapshot ->
+              factions
+                  .findByIdAndWorldId(snapshot.getFactionId(), worldId)
+                  .ifPresent(
+                      target -> {
+                        snapshot.restore(target);
+                        factions.save(target);
+                      }));
+      return;
+    }
+
+    priorTargets(event, worldId)
+        .forEach(
+            target -> {
+              target.setPower(target.getPower() - event.getPowerDelta());
+              target.setWealth(target.getWealth() - event.getWealthDelta());
+              target.setManpower(target.getManpower() - event.getManpowerDelta());
+              target.setInfluence(target.getInfluence() - event.getInfluenceDelta());
+              target.setTerritory(target.getTerritory() - event.getTerritoryDelta());
+              factions.save(target);
+            });
   }
 }
