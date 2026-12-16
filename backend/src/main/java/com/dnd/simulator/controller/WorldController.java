@@ -5,6 +5,7 @@ import com.dnd.simulator.service.FactionService;
 import com.dnd.simulator.service.WorldEventService;
 import com.dnd.simulator.service.WorldService;
 import com.dnd.simulator.service.WorldSimulationService;
+import com.dnd.simulator.service.WorldSimulationScheduler;
 import com.dnd.simulator.service.WorldSnapshotService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -24,7 +25,9 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 @RestController
 @RequestMapping("/api/worlds")
@@ -33,6 +36,7 @@ public class WorldController {
   private final FactionService factions;
   private final WorldEventService events;
   private final WorldSimulationService simulations;
+  private final WorldSimulationScheduler simulationScheduler;
   private final WorldSnapshotService snapshots;
   private final ObjectMapper mapper;
 
@@ -41,12 +45,14 @@ public class WorldController {
       FactionService factions,
       WorldEventService events,
       WorldSimulationService simulations,
+      WorldSimulationScheduler simulationScheduler,
       WorldSnapshotService snapshots,
       ObjectMapper mapper) {
     this.worlds = worlds;
     this.factions = factions;
     this.events = events;
     this.simulations = simulations;
+    this.simulationScheduler = simulationScheduler;
     this.snapshots = snapshots;
     this.mapper = mapper;
   }
@@ -68,6 +74,22 @@ public class WorldController {
         .body(worlds.create(request, userId(authentication)));
   }
 
+  @PutMapping("/{id}")
+  public ResponseEntity<Object> update(
+      @PathVariable String id,
+      @Valid @RequestBody ApiDtos.WorldRequest request,
+      Authentication authentication) {
+    return ResponseEntity.ok(worlds.update(id, request, userId(authentication)));
+  }
+
+  @DeleteMapping("/{id}")
+  public ResponseEntity<Void> delete(
+      @PathVariable String id, Authentication authentication) {
+    simulationScheduler.stopAndRemove(id, userId(authentication));
+    worlds.delete(id, userId(authentication));
+    return ResponseEntity.noContent().build();
+  }
+
   @GetMapping("/{id}")
   public ResponseEntity<Object> data(
       @PathVariable String id, Authentication authentication) {
@@ -83,6 +105,16 @@ public class WorldController {
         .body(factions.createFaction(id, request, userId(authentication)));
   }
 
+  @PostMapping(value = "/{id}/factions/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+  public ResponseEntity<Object> factionWithImage(
+      @PathVariable String id,
+      @Valid @RequestPart("faction") ApiDtos.FactionRequest request,
+      @RequestPart("image") MultipartFile image,
+      Authentication authentication) {
+    return ResponseEntity.status(HttpStatus.CREATED)
+        .body(factions.createFactionWithImage(id, request, image, userId(authentication)));
+  }
+
   @PutMapping("/{id}/factions/{factionId}")
   public ResponseEntity<Object> updateFaction(
       @PathVariable String id,
@@ -91,6 +123,19 @@ public class WorldController {
       Authentication authentication) {
     return ResponseEntity.ok(
         factions.updateFaction(id, factionId, request, userId(authentication)));
+  }
+
+  @PutMapping(
+      value = "/{id}/factions/{factionId}/upload",
+      consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+  public ResponseEntity<Object> updateFactionWithImage(
+      @PathVariable String id,
+      @PathVariable String factionId,
+      @Valid @RequestPart("faction") ApiDtos.FactionRequest request,
+      @RequestPart("image") MultipartFile image,
+      Authentication authentication) {
+    return ResponseEntity.ok(
+        factions.updateFactionWithImage(id, factionId, request, image, userId(authentication)));
   }
 
   @DeleteMapping("/{id}/factions/{factionId}")
@@ -133,8 +178,47 @@ public class WorldController {
   @PostMapping("/{id}/simulate")
   public ResponseEntity<Object> simulate(
       @PathVariable String id,
+      @Valid @RequestBody(required = false) ApiDtos.EventTriggerRequest request,
       Authentication authentication) {
-    return ResponseEntity.ok(simulations.simulate(id, userId(authentication)));
+    if (request == null
+        || ((request.category() == null || request.category().isBlank())
+            && (request.targetFactionId() == null || request.targetFactionId().isBlank())
+            && (request.secondTargetFactionId() == null
+                || request.secondTargetFactionId().isBlank()))) {
+      double severity = request == null || request.severity() == null ? 1 : request.severity();
+      return ResponseEntity.ok(simulations.simulate(id, userId(authentication), severity));
+    }
+    return ResponseEntity.ok(
+        simulations.triggerEvent(id, userId(authentication), request));
+  }
+
+  @GetMapping("/{id}/event-categories")
+  public ResponseEntity<List<String>> eventCategories(
+      @PathVariable String id, Authentication authentication) {
+    return ResponseEntity.ok(simulations.categories(id, userId(authentication)));
+  }
+
+  @PostMapping("/{id}/simulation/start")
+  public ResponseEntity<ApiDtos.SimulationStatusResponse> startSimulation(
+      @PathVariable String id,
+      @Valid @RequestBody ApiDtos.SimulationControlRequest request,
+      Authentication authentication) {
+    return ResponseEntity.ok(
+        simulationScheduler.start(id, userId(authentication), request));
+  }
+
+  @PostMapping("/{id}/simulation/stop")
+  public ResponseEntity<ApiDtos.SimulationStatusResponse> stopSimulation(
+      @PathVariable String id,
+      Authentication authentication) {
+    return ResponseEntity.ok(simulationScheduler.stop(id, userId(authentication)));
+  }
+
+  @GetMapping("/{id}/simulation/status")
+  public ResponseEntity<ApiDtos.SimulationStatusResponse> simulationStatus(
+      @PathVariable String id,
+      Authentication authentication) {
+    return ResponseEntity.ok(simulationScheduler.status(id, userId(authentication)));
   }
 
   @PostMapping("/import")

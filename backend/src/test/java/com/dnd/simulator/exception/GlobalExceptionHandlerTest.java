@@ -22,4 +22,20 @@ class GlobalExceptionHandlerTest {
         Map.of("error", "This resource changed in another request. Reload and retry."),
         response.getBody());
   }
+
+  @Test
+  void identifiesUnverifiedAccountsWithoutChangingTheUnauthorizedStatus() {
+    GlobalExceptionHandler handler = new GlobalExceptionHandler();
+
+    ResponseEntity<?> response =
+        handler.unverifiedAccount(
+            new UnverifiedAccountException("Verify your email address before signing in."));
+
+    assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
+    assertEquals(
+        Map.of(
+            "error", "Verify your email address before signing in.",
+            "code", "EMAIL_NOT_VERIFIED"),
+        response.getBody());
+  }
 }

@@ -68,6 +68,13 @@ public class AuthenticationThrottleService {
         passwordResetWindow);
   }
 
+  public void checkEmailVerificationRequest(String clientAddress) {
+    check(
+        "email-verification-ip:" + clientAddress,
+        passwordResetAttemptsLimit,
+        passwordResetWindow);
+  }
+
   @Scheduled(fixedDelayString = "${app.auth.cleanup-delay-ms:300000}")
   public void cleanupExpiredWindows() {
     Instant now = clock.instant();

@@ -1,0 +1,25 @@
+category,faction_count,template,arcane_power_delta,manpower_delta,wealth_delta,political_power_delta,territory_delta
+"Politics, Diplomacy & Leadership",1,"A sealed succession compact names {faction_1}'s next ruler, calming the court while the old guard quietly counts its losses.",0,0,-2,6,0
+"Politics, Diplomacy & Leadership",1,"Three rival claimants dispute the vacant throne of {faction_1}; provincial captains begin choosing sides before the council can agree on a regent.",0,-4,-3,-8,0
+"Politics, Diplomacy & Leadership",2,"After months of bargaining, {faction_1} and {faction_2} sign a mutual-defense accord and open their treasuries to joint envoys.",0,0,3,7,0
+"Politics, Diplomacy & Leadership",2,"A disputed border levy drives {faction_1} and {faction_2} to recall their ambassadors and divert funds toward rival courts.",0,0,-4,-5,0
+"Warfare & Security",1,"A border patrol of {faction_1} catches a ring of escaping spies in a bloody skirmish; the prisoners carry maps marked with the faction's watch rotations.",0,-5,-2,3,0
+"Warfare & Security",1,"Engineers raise a chain of warded signal towers for {faction_1}, extending its warning lines but draining the garrison's stores.",4,0,-4,0,2
+"Warfare & Security",2,"A night assault at the disputed pass draws fighters from {faction_1} and {faction_2} into a costly clash that leaves both supply trains burning.",0,-8,-5,-2,0
+"Warfare & Security",2,"The commanders of {faction_1} and {faction_2} hold a joint anti-monster drill; veteran instructors improve readiness while the exercise consumes provisions.",0,4,-3,2,0
+"Economy & Resources",1,"Surveyors discover a rich silver seam beneath {faction_1}'s northern ridge, and the first chartered crews begin work under guard.",0,0,9,1,0
+"Economy & Resources",1,"A counterfeit-coin scandal shakes {faction_1}'s market; honest merchants shutter their stalls until the treasury can restore trust.",0,0,-8,-5,0
+"Economy & Resources",2,"Caravans from {faction_1} and {faction_2} establish a protected trade corridor, bringing steady custom to both border towns.",0,0,7,3,0
+"Economy & Resources",2,"A collapsed bridge strands the shared grain convoy of {faction_1} and {faction_2}; both pay dearly to move food by guarded detours.",0,-3,-6,0,0
+"Knowledge, Magic & Exploration",1,"Artificers of {faction_1} devise a method for strengthening bound-weapon spells and begin production of a carefully warded first prototype.",9,0,-3,2,0
+"Knowledge, Magic & Exploration",1,"An expedition sponsored by {faction_1} uncovers a library sealed beneath a ruined observatory, yielding arcane formulae and a map of forgotten roads.",7,0,-2,4,1
+"Knowledge, Magic & Exploration",2,"Scholars from {faction_1} and {faction_2} decode the same astral chart and establish a shared observatory to study its recurring celestial marks.",5,0,-2,5,0
+"Knowledge, Magic & Exploration",2,"A misfired experiment tears a brief rift above the border laboratories of {faction_1} and {faction_2}; both factions spend resources containing the strange residue.",-7,0,-4,-2,0
+"Environment & Society",1,"A week of lantern festivals in {faction_1} draws distant storytellers and craftsmen, renewing civic pride and attracting skilled newcomers.",0,3,2,6,0
+"Environment & Society",1,"A river fever spreads through {faction_1}'s crowded wards; healers contain the worst outbreak, but workshops and farms lose much of their workforce.",0,-9,-3,-2,0
+"Environment & Society",2,"Flood refugees from {faction_1} and {faction_2} settle along the same high road, where local councils organize shelter and new fieldworks.",0,6,-2,2,1
+"Environment & Society",2,"A blight crosses the shared watershed of {faction_1} and {faction_2}; both ration stores and divert labor to protect the next planting.",0,-4,-7,0,-2
+"External & Monster Threats",1,"An ancient relic beneath {faction_1}'s citadel awakens with a pulse of silver light, strengthening nearby spellwork while unsettling the populace.",8,0,1,-3,0
+"External & Monster Threats",1,"A brood of stone drakes descends on {faction_1}'s outlying farms; the militia drives them back but abandons several exposed settlements.",0,-7,-3,-1,-3
+"External & Monster Threats",2,"A dragon sweeps over the holdings of {faction_1} and {faction_2}; their defenders force it into the mountains, though both lose soldiers and stores.",0,-8,-5,0,-2
+"External & Monster Threats",2,"An unexpected shrine-light appears above the border between {faction_1} and {faction_2}; pilgrims gather on both sides and old rivalries briefly soften.",4,0,1,5,0

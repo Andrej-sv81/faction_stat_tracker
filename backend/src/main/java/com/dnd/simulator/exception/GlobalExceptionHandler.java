@@ -9,6 +9,12 @@ import org.springframework.web.bind.annotation.*;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+  @ExceptionHandler(UnverifiedAccountException.class)
+  ResponseEntity<?> unverifiedAccount(UnverifiedAccountException exception) {
+    return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+        .body(Map.of("error", exception.getMessage(), "code", "EMAIL_NOT_VERIFIED"));
+  }
+
   @ExceptionHandler(AuthenticationException.class)
   ResponseEntity<?> unauthorized(AuthenticationException exception) {
     return ResponseEntity.status(HttpStatus.UNAUTHORIZED)

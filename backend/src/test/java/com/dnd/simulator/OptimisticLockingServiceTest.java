@@ -18,6 +18,7 @@ import com.dnd.simulator.repository.FactionRepository;
 import com.dnd.simulator.repository.SimulationLogRepository;
 import com.dnd.simulator.repository.WorldEventRepository;
 import com.dnd.simulator.service.FactionService;
+import com.dnd.simulator.service.FactionImageStorageService;
 import com.dnd.simulator.service.WorldEventService;
 import com.dnd.simulator.service.WorldService;
 import java.util.Optional;
@@ -37,7 +38,7 @@ class OptimisticLockingServiceTest {
     ApiDtos.FactionRequest request =
         new ApiDtos.FactionRequest(
             "Faction",
-            "Neutral",
+            "True Neutral",
             50,
             50,
             50,
@@ -46,7 +47,8 @@ class OptimisticLockingServiceTest {
             null,
             "Description",
             1L);
-    FactionService service = new FactionService(worlds, factions);
+    FactionService service =
+        new FactionService(worlds, factions, mock(FactionImageStorageService.class));
 
     assertThrows(
         ObjectOptimisticLockingFailureException.class,

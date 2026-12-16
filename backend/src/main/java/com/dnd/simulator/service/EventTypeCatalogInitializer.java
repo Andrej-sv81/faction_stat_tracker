@@ -12,11 +12,13 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.core.annotation.Order;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 @Component
+@Order(1)
 public class EventTypeCatalogInitializer implements ApplicationRunner {
   private static final String CATALOG_RESOURCE = "faction_event_categories.csv";
 
@@ -47,7 +49,7 @@ public class EventTypeCatalogInitializer implements ApplicationRunner {
       int lineNumber = 1;
       while ((line = reader.readLine()) != null) {
         lineNumber++;
-        List<String> fields = parseCsvLine(line, lineNumber);
+        List<String> fields = CsvLineParser.parse(line, CATALOG_RESOURCE, lineNumber);
         if (fields.size() != 3 || fields.stream().anyMatch(String::isBlank)) {
           throw new IllegalStateException(
               "Invalid event type catalog row at line " + lineNumber);
@@ -63,35 +65,6 @@ public class EventTypeCatalogInitializer implements ApplicationRunner {
     }
 
     eventTypes.saveAll(missingTypes);
-  }
-
-  private List<String> parseCsvLine(String line, int lineNumber) {
-    List<String> fields = new ArrayList<>();
-    StringBuilder field = new StringBuilder();
-    boolean quoted = false;
-
-    for (int index = 0; index < line.length(); index++) {
-      char current = line.charAt(index);
-      if (current == '"') {
-        if (quoted && index + 1 < line.length() && line.charAt(index + 1) == '"') {
-          field.append('"');
-          index++;
-        } else {
-          quoted = !quoted;
-        }
-      } else if (current == ',' && !quoted) {
-        fields.add(field.toString());
-        field.setLength(0);
-      } else {
-        field.append(current);
-      }
-    }
-
-    if (quoted) {
-      throw new IllegalStateException("Unclosed quoted value in event catalog line " + lineNumber);
-    }
-    fields.add(field.toString());
-    return fields;
   }
 
   private String displayName(String code) {

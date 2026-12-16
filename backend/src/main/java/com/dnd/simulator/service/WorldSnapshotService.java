@@ -44,7 +44,7 @@ public class WorldSnapshotService {
             world.getId(),
             new ApiDtos.FactionRequest(
                 faction.path("name").asText("Faction"),
-                faction.path("alignment").asText("Neutral"),
+                faction.path("alignment").asText("True Neutral"),
                 faction.path("power").asInt(50),
                 faction.path("wealth").asInt(50),
                 faction.path("manpower").asInt(50),
@@ -79,7 +79,7 @@ public class WorldSnapshotService {
                 event.path("influenceDelta").asInt(),
                 event.path("territoryDelta").asInt(),
                 event.path("details").asText(""),
-                event.hasNonNull("severity") ? event.path("severity").asInt() : null,
+                event.hasNonNull("severity") ? event.path("severity").asDouble() : null,
                 null),
             ownerId);
       }

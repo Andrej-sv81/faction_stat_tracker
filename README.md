@@ -10,13 +10,33 @@ A pragmatic full-stack starter for evolving fantasy worlds. Spring Boot 3 / Java
 
 The UI is at http://localhost:5173 and the API at http://localhost:8080. Docker Compose runs the complete stack with `docker compose up --build`.
 
-Register an account, create a world, then run simulations. `GET /api/worlds/{id}/export` provides a JSON snapshot suitable for backups/import pipelines. The API validates request payloads and returns consistent JSON errors.
+Register an account, create a world, then run simulations. `GET /api/worlds/{id}/export` provides a JSON snapshot for world data; back up the `faction-uploads` volume separately to include uploaded images. The API validates request payloads and returns consistent JSON errors.
+
+World names and descriptions can be edited from the selected-world panel. Deleting a world also deletes its factions, events, and chronicle entries, and stops its scheduled simulation.
+
+Faction crests can be added as an image URL or uploaded from JPG, PNG, WebP, or GIF files. Uploads are optimized in the browser, saved in the persistent `faction-uploads` Docker volume, and referenced by path in PostgreSQL. Back up this volume alongside the database; it is retained when containers are recreated and removed only when explicitly deleting Compose volumes.
+
+Use **Settings → Appearance** to switch between the parchment light and obsidian dark themes. The selection is saved in this browser; shared palette tokens are defined in `frontend/src/index.css`.
 
 ### World event types
 
-Event types are stored in the `event_types` table and seeded from `backend/src/main/resources/faction_event_categories.csv` when the API starts. Existing catalog entries are not overwritten by startup seeding. `GET /api/event-types` returns the enabled types and their metadata. Event requests send only the stable `type` code; the event's category/domain is derived from that catalog entry. Targeting is inferred from faction IDs: no target IDs applies the event to every faction, one ID targets one faction, and two distinct IDs target both factions. Random simulation chooses an enabled catalog type, and imported events must reference an enabled type code.
+Event types are stored in the `event_types` table and seeded from `backend/src/main/resources/faction_event_categories.csv` when the API starts. Existing catalog entries are not overwritten by startup seeding. `GET /api/event-types` returns the enabled types and their metadata. Event requests send only the stable `type` code; the event's category/domain is derived from that catalog entry. Imported and manually authored events must reference an enabled type code.
+
+### Event templates
+
+Generated events are loaded into the `event_templates` database table from `backend/src/main/resources/event_templates.csv` at API startup. The CSV is the source of truth: add or edit rows there, then rebuild/redeploy and restart the API to reload the catalog. Its columns are `category`, `faction_count`, `template`, and deltas for arcane power, manpower, wealth, political power, and territory. Categories must match the domains in `faction_event_categories.csv`; `faction_count` is `1` or `2`; use `{faction_1}` and, for two-faction entries, `{faction_2}` in the narrative. Deltas are signed changes, and each two-faction row applies the same five deltas to both factions. Stat values remain bounded by the existing faction-stat limits.
+
+The dashboard's **Trigger event** controls can select any category or Random, a specific or random first faction, an optional specific or random second faction, and a severity of 0.5 or a whole number from 1 to 5 (default 1). The selected severity multiplies every template stat delta before it is applied to each participant. Since faction stats are whole numbers, fractional results are rounded to the nearest whole point, with exact halves rounded away from zero. `GET /api/worlds/{id}/event-categories` returns the categories in the loaded template catalog. The template is selected from entries matching the chosen category and number of participants. Dashboard random turns, Java scheduled turns, and the Go runner all choose from the same eligible template catalog.
+
+Faction details include the event description and actions to remove an event. Removing an event restores the saved pre-event stats for its affected factions.
 
 Faction and event responses include a `version`. Include that value in faction and event `PUT` requests. Updates with a stale version return `409 Conflict`; reload the resource before retrying.
+
+### Dashboard periodic simulation
+
+The dashboard's periodic simulation controls start one scheduled random turn for the selected world immediately, then repeat at the chosen interval. Choose an interval from 1 to 1440 minutes and a severity of 0.5 or a whole number from 1 to 5. The dashboard refreshes the world snapshot while the schedule is active so generated events appear in the chronicle. Stop the schedule from the same controls or sign out to stop all schedules owned by that user; a turn already in progress may still finish.
+
+Schedules run in the Java API process, are scoped to the authenticated owner and world, and are not persisted. They stop if the API restarts, and a multi-instance deployment runs schedules only in the instance that received the start request. Users can run schedules independently for worlds they own.
 
 Example event request:
 
@@ -37,15 +57,15 @@ Example event request:
 
 ### Go world simulation runner
 
-The Go runner creates random events through the authenticated Java API, so faction changes and chronicle logs are persisted by the backend. It starts paused; use `play`, `pause`, `interval <minutes>`, and `severity <1-5>` in its console. Severity scales generated stat deltas; manually submitted event deltas remain exact. The interval and play state live in the runner process and reset when it exits.
+The Go runner requests random turns from the authenticated Java API, so it uses the same database-backed event templates as dashboard and scheduled turns. It starts paused; use `play`, `pause`, `interval <minutes>`, `severity <0.5|1-5>`, and `status` in its console. The interval, severity, and play state live in the runner process and reset when it exits.
 
 ```powershell
 cd tools\world-simulation
 $env:FACTION_STAT_TRACKER_TOKEN = "<access-token>"
-go run . -world <world-id> -interval-minutes 5 -severity 3
+go run . -world <world-id> -interval-minutes 5 -severity 1
 ```
 
-The runner supports intervals from 1 to 1440 minutes and requires an access token with permission to read and update the selected world.
+The runner supports intervals from 1 to 1440 minutes, severity 0.5 or whole-number multipliers from 1 to 5, and requires an access token with permission to read and update the selected world.
 
 ### Password reset
 
@@ -53,5 +73,18 @@ Configure `MAIL_HOST`, `MAIL_PORT`, `MAIL_FROM`, and any required SMTP credentia
 
 - `POST /api/auth/password-reset/request` with `{"email":"user@example.com"}`
 - `POST /api/auth/password-reset/confirm` with `{"token":"...","newPassword":"..."}`
+
+### Email verification
+
+New accounts are created as unverified and receive no access or refresh tokens until they confirm their email. The verification link expires after 24 hours by default and can only be used once; the backend stores only a hash of the token. Sign-in is rejected until verification succeeds. The frontend displays a confirmation screen, supports resending the email, and sends the token in a POST request from the URL fragment so it is not included in HTTP requests or referrer headers.
+
+- `POST /api/auth/email-verification/request` with `{"email":"user@example.com"}` returns a generic `202 Accepted` response.
+- `POST /api/auth/email-verification/confirm` with `{"token":"..."}` verifies the account.
+
+Set `EMAIL_VERIFICATION_EXPIRATION_MS` to change the link lifetime. Existing users are treated as verified when the schema is updated. The verification sender uses the same `JavaMailSender` configuration as password resets.
+
+For Resend SMTP, set `MAIL_HOST=smtp.resend.com`, `MAIL_PORT=587`, `MAIL_USERNAME=resend`, `MAIL_SMTP_AUTH=true`, and `MAIL_SMTP_STARTTLS_ENABLE=true`. For this project, the sender should be `noreply@mail.factionchronicle.party` after `mail.factionchronicle.party` is verified in Resend. In local Docker development, put `RESEND_API_KEY` in the ignored `.env.development` file; in deployment, configure it as a secret. Spring uses it as the SMTP password. Never commit or paste the key into chat. Production also requires `FRONTEND_URL` to be the deployed HTTPS frontend origin.
+
+For local Docker development, `.env.development.example` configures Mailpit on port 1025; open `http://localhost:8025` to view captured messages and click the verification link. This requires no domain and does not send mail externally. Compose passes `.env.development` settings through to the backend, so changing them to the Resend values above enables real delivery after the domain and DNS are verified. When running the backend directly on the host while Mailpit is running in Compose, use `MAIL_HOST=localhost` and `MAIL_PORT=1025`.
 
 The browser should obtain a CSRF token from `GET /api/auth/csrf` before sending these state-changing requests. The reset link targets `/reset-password#token=...` on `FRONTEND_URL`, keeping the token in the URL fragment so it is not sent in HTTP requests or referrer headers; the frontend page is responsible for reading it and submitting the token and new password.
