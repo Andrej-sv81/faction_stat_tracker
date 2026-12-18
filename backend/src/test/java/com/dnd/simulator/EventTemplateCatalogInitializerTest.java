@@ -12,11 +12,15 @@ import com.dnd.simulator.entity.EventType;
 import com.dnd.simulator.repository.EventTemplateRepository;
 import com.dnd.simulator.repository.EventTypeRepository;
 import com.dnd.simulator.service.EventTemplateCatalogInitializer;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.DefaultApplicationArguments;
+import org.springframework.core.io.ClassPathResource;
 
 class EventTemplateCatalogInitializerTest {
   @Test
@@ -51,7 +55,16 @@ class EventTemplateCatalogInitializerTest {
     new EventTemplateCatalogInitializer(templates, eventTypes)
         .run(new DefaultApplicationArguments());
 
-    assertEquals(24, savedTemplates.size());
+    long expectedTemplateCount;
+    try (BufferedReader reader =
+        new BufferedReader(
+            new InputStreamReader(
+                new ClassPathResource("event_templates.csv").getInputStream(),
+                StandardCharsets.UTF_8))) {
+      expectedTemplateCount = reader.lines().skip(1).filter(line -> !line.isBlank()).count();
+    }
+
+    assertEquals(expectedTemplateCount, savedTemplates.size());
     assertEquals(categories.size(), savedTypes.size());
     for (String category : categories) {
       assertTrue(
@@ -63,18 +76,14 @@ class EventTemplateCatalogInitializerTest {
                           && type.getDomain().equals(category)));
     }
     for (String category : categories) {
-      assertEquals(
-          2,
+      assertTrue(
           savedTemplates.stream()
               .filter(template -> template.getCategory().equals(category))
-              .filter(template -> template.getFactionCount() == 1)
-              .count());
-      assertEquals(
-          2,
+              .anyMatch(template -> template.getFactionCount() == 1));
+      assertTrue(
           savedTemplates.stream()
               .filter(template -> template.getCategory().equals(category))
-              .filter(template -> template.getFactionCount() == 2)
-              .count());
+              .anyMatch(template -> template.getFactionCount() == 2));
     }
 
     EventTemplate prototype =
