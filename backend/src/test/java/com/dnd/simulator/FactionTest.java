@@ -16,4 +16,18 @@ class FactionTest {
     faction.setTerritory(-10);
     assertEquals(0, faction.getTerritory());
   }
+
+  @Test
+  void legacyAlignmentsAreConvertedToDndAlignments() {
+    Faction faction = new Faction();
+
+    faction.setAlignment("Order");
+    assertEquals("Lawful Neutral", faction.getAlignment());
+
+    faction.setAlignment("Rebel");
+    assertEquals("Chaotic Neutral", faction.getAlignment());
+
+    faction.setAlignment("Arcane");
+    assertEquals("True Neutral", faction.getAlignment());
+  }
 }

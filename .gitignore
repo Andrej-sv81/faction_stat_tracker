@@ -2,6 +2,8 @@
 node_modules/
 frontend/dist/
 backend/target/
+uploads/
+*.tsbuildinfo
 
 # Local environment and secret files
 .env
@@ -13,3 +15,5 @@ backend/target/
 *.log
 backend/.idea/
 backend/.vscode/
+docs/hosting-implementation-prompt.md
+docs/event-template-generation-prompt.md
