@@ -163,11 +163,6 @@ public class WorldEventService {
   }
 
   @Transactional(readOnly = true)
-  public List<EventType> enabledTypes() {
-    return eventTypes.findByEnabledTrueOrderByDomainAscNameAsc();
-  }
-
-  @Transactional(readOnly = true)
   public List<WorldEvent> findByWorldId(String worldId) {
     return events.findByWorldIdOrderByOccurredAtDesc(worldId);
   }

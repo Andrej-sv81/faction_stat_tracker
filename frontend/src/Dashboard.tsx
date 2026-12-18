@@ -5,7 +5,6 @@ import {
   useMemo,
   useState,
   type ChangeEvent,
-  type DragEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -27,25 +26,19 @@ import { encodeFactionImage } from './factionImage';
 import { moveFaction, reconcileFactionOrder } from './factionOrder';
 import {
   compactFactionStatOptions,
-  getCompactFactionStat,
   getFactionStats,
   isCompactFactionStat,
   type CompactFactionStat,
 } from './factionStats';
 import { loadPreferences, savePreferences, type Preferences } from './preferences';
+import FactionCard, { FactionImage, StatBar } from './components/FactionCard';
+import EventLog, { formatTime, type ChronicleEntry } from './components/EventLog';
+import Modal from './components/Modal';
+import { panelClass } from './components/dashboardStyles';
 
 interface DashboardProps {
   navbarTarget: HTMLDivElement | null;
   token: string;
-}
-
-interface ChronicleEntry {
-  id: string;
-  title: string;
-  category: string;
-  description: string;
-  occurredAt: string;
-  deltas: Array<{ label: string; value: number; suffix?: string }>;
 }
 
 const dndAlignments = [
@@ -60,8 +53,6 @@ const dndAlignments = [
   'Chaotic Evil',
 ];
 
-const panelClass =
-  'rounded-2xl border border-slate-800/90 bg-slate-900/75 shadow-xl shadow-black/15 backdrop-blur-md';
 const inputClass =
   'mt-2 w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-sm text-slate-100 outline-none transition placeholder:text-slate-600 focus:border-border-accent focus:ring-2 focus:ring-amber-400/15';
 const randomFactionOption = 'RANDOM';
@@ -72,17 +63,6 @@ function reportDashboardError(message: string, reason?: unknown) {
   } else {
     console.error(message, reason);
   }
-}
-
-function formatTime(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return 'Time unknown';
-  return new Intl.DateTimeFormat(undefined, {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  }).format(date);
 }
 
 function readFactionOrder(worldId: string): string[] {
@@ -142,333 +122,6 @@ function makeChronicle(snapshot: WorldSnapshot): ChronicleEntry[] {
   return [...eventEntries, ...unmatchedLogs].sort(
     (first, second) =>
       new Date(second.occurredAt).getTime() - new Date(first.occurredAt).getTime(),
-  );
-}
-
-function StatBar({ label, value, color }: { label: string; value: number; color: string }) {
-  return (
-    <div>
-      <div className="mb-1.5 flex items-center justify-between text-[11px] uppercase tracking-[0.12em] text-slate-500">
-        <span>{label}</span>
-        <span className="font-semibold tabular-nums text-slate-300">{value}%</span>
-      </div>
-      <div className="h-1.5 overflow-hidden rounded-full bg-elevated">
-        <div
-          className={`h-full rounded-full ${color}`}
-          style={{ width: `${Math.min(100, Math.max(0, value))}%` }}
-        />
-      </div>
-    </div>
-  );
-}
-
-function FactionImage({
-  imageUrl,
-  token,
-  className,
-  fallbackClassName,
-  bannerLayout = false,
-}: {
-  imageUrl: string | null;
-  token: string;
-  className: string;
-  fallbackClassName: string;
-  bannerLayout?: boolean;
-}) {
-  const [imageFailed, setImageFailed] = useState(false);
-  const [imageSource, setImageSource] = useState(
-    imageUrl?.startsWith('/api/faction-images/') ? '' : imageUrl ?? '',
-  );
-
-  useEffect(() => {
-    let active = true;
-    let objectUrl = '';
-    setImageFailed(false);
-    if (!imageUrl?.startsWith('/api/faction-images/')) {
-      setImageSource(imageUrl ?? '');
-      return () => {
-        active = false;
-      };
-    }
-
-    setImageSource('');
-    api
-      .factionImage(imageUrl, token)
-      .then((image) => {
-        objectUrl = URL.createObjectURL(image);
-        if (active) setImageSource(objectUrl);
-        else URL.revokeObjectURL(objectUrl);
-      })
-      .catch(() => {
-        if (active) setImageFailed(true);
-      });
-
-    return () => {
-      active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [imageUrl, token]);
-
-  if (bannerLayout) {
-    return (
-      <div className={className}>
-        {imageSource && !imageFailed ? (
-          <>
-            <img
-              alt=""
-              className="absolute inset-0 h-full w-full scale-110 object-cover opacity-30 blur-[1px]"
-              onError={() => setImageFailed(true)}
-              src={imageSource}
-            />
-            <div className="absolute inset-y-0 left-4 grid place-items-center">
-              <div className="grid h-20 w-20 place-items-center overflow-hidden rounded-xl border border-amber-400/30 bg-slate-950/85 p-2 shadow-lg shadow-black/30">
-                <img
-                  alt=""
-                  className="block h-14 w-14 max-h-full max-w-full object-contain"
-                  onError={() => setImageFailed(true)}
-                  src={imageSource}
-                />
-              </div>
-            </div>
-          </>
-        ) : (
-          <div className={fallbackClassName}>✦</div>
-        )}
-      </div>
-    );
-  }
-
-  return imageSource && !imageFailed ? (
-    <img alt="" className={className} onError={() => setImageFailed(true)} src={imageSource} />
-  ) : (
-    <div className={fallbackClassName}>✦</div>
-  );
-}
-
-function FactionCard({
-  faction,
-  token,
-  showDescription,
-  compact,
-  compactFactionStat,
-  onSelect,
-  dragging,
-  dropTarget,
-  onDragStart,
-  onDragOver,
-  onDrop,
-  onDragEnd,
-}: {
-  faction: Faction;
-  token: string;
-  showDescription: boolean;
-  compact: boolean;
-  compactFactionStat: CompactFactionStat;
-  onSelect: () => void;
-  dragging: boolean;
-  dropTarget: boolean;
-  onDragStart: (event: DragEvent<HTMLButtonElement>) => void;
-  onDragOver: (event: DragEvent<HTMLButtonElement>) => void;
-  onDrop: (event: DragEvent<HTMLButtonElement>) => void;
-  onDragEnd: () => void;
-}) {
-  return (
-    <button
-      aria-label={faction.name}
-      className={`group relative cursor-grab overflow-hidden rounded-2xl border bg-slate-950/75 text-left transition duration-200 hover:-translate-y-0.5 hover:border-border-accent/40 hover:shadow-lg hover:shadow-amber-950/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 active:cursor-grabbing ${
-        dropTarget
-          ? 'z-10 scale-[1.02] border-amber-300 bg-amber-400/10 shadow-lg shadow-amber-400/15 ring-2 ring-amber-300/60 motion-safe:animate-pulse'
-          : 'border-slate-800'
-      } ${
-        dragging
-          ? 'scale-95 rotate-1 cursor-grabbing border-dashed border-amber-400/70 opacity-40 shadow-inner'
-          : ''
-      } ${
-        compact ? 'p-3' : 'p-4'
-      }`}
-      draggable
-      onClick={onSelect}
-      onDragEnd={onDragEnd}
-      onDragOver={onDragOver}
-      onDragStart={onDragStart}
-      onDrop={onDrop}
-      type="button"
-    >
-      {dropTarget && !dragging && (
-        <span className="pointer-events-none absolute right-3 top-3 z-10 rounded-lg border border-amber-300/50 bg-slate-950/95 px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wide text-amber-200 shadow-lg shadow-black/30">
-          Release to place
-        </span>
-      )}
-      <div className="faction-banner relative -mx-4 -mt-4 mb-4 h-28 overflow-hidden border-b border-slate-800 bg-gradient-to-r from-slate-800 via-slate-900 to-slate-950">
-        <FactionImage
-          bannerLayout
-          className="absolute inset-0 transition duration-300 group-hover:scale-[1.02]"
-          fallbackClassName="grid h-full place-items-center font-serif text-4xl text-amber-300/70"
-          imageUrl={faction.imageUrl}
-          token={token}
-        />
-        <span className="absolute bottom-2 right-3 rounded-full border border-slate-700/80 bg-slate-950/80 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.15em] text-slate-300">
-          {faction.alignment || 'True Neutral'}
-        </span>
-      </div>
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h3 className="truncate font-serif text-lg text-amber-100">{faction.name}</h3>
-          {showDescription && faction.description && (
-            <p className="mt-1 line-clamp-2 min-h-10 text-xs leading-5 text-slate-500">
-              {faction.description}
-            </p>
-          )}
-        </div>
-      </div>
-      <div className="mt-4 space-y-3">
-        {(compact
-          ? [getCompactFactionStat(faction, compactFactionStat)]
-          : getFactionStats(faction)
-        ).map((stat) => (
-          <StatBar
-            color={stat.color}
-            key={stat.label}
-            label={stat.label}
-            value={stat.value}
-          />
-        ))}
-      </div>
-    </button>
-  );
-}
-
-function EventLog({
-  entries,
-  limit,
-  children,
-}: {
-  entries: ChronicleEntry[];
-  limit: number;
-  children: React.ReactNode;
-}) {
-  return (
-    <section className={`${panelClass} flex min-h-0 flex-col`}>
-      <header className="flex flex-none items-center justify-between border-b border-slate-800 px-5 py-4">
-        <div>
-          <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-violet-300">
-            World chronicle
-          </p>
-          <h2 className="mt-1 font-serif text-lg text-slate-100">Recent events</h2>
-        </div>
-        <span className="rounded-full border border-slate-700 bg-slate-950/70 px-2.5 py-1 text-xs tabular-nums text-slate-400">
-          {entries.length}
-        </span>
-      </header>
-      <div className="flex-none space-y-3 border-b border-slate-800 p-4">
-        {children}
-      </div>
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
-        {entries.length === 0 ? (
-          <div className="grid min-h-40 place-items-center rounded-xl border border-dashed border-slate-800 px-6 text-center">
-            <p className="text-sm leading-6 text-slate-500">
-              The chronicle is quiet. Events will appear here as your world changes.
-            </p>
-          </div>
-        ) : (
-          entries.slice(0, limit).map((entry) => (
-            <article
-              className="rounded-xl border border-slate-800/90 bg-slate-950/55 p-3.5"
-              key={entry.id}
-            >
-              <div className="flex items-start justify-between gap-3">
-                <span
-                  className={`rounded-md px-2 py-1 text-[9px] font-bold uppercase tracking-[0.13em] ${
-                    /war|battle|conflict/i.test(entry.category)
-                      ? 'bg-rose-500/10 text-rose-300'
-                      : /global|arcane|magic/i.test(entry.category)
-                        ? 'bg-violet-500/10 text-violet-300'
-                        : 'bg-emerald-500/10 text-emerald-300'
-                  }`}
-                >
-                  {entry.category}
-                </span>
-                <time className="shrink-0 pt-1 text-[10px] text-slate-600">
-                  {formatTime(entry.occurredAt)}
-                </time>
-              </div>
-              <h3 className="mt-3 text-sm font-semibold text-slate-200">{entry.title}</h3>
-              <p className="mt-1 line-clamp-3 text-xs leading-5 text-slate-500">
-                {entry.description}
-              </p>
-              {entry.deltas.length > 0 && (
-                <div className="mt-3 flex flex-wrap gap-1.5">
-                  {entry.deltas.map((delta) => (
-                    <span
-                      className={`rounded-md border px-2 py-1 text-[10px] font-semibold tabular-nums ${
-                        delta.value > 0
-                          ? 'border-emerald-500/15 bg-emerald-500/5 text-emerald-300'
-                          : 'border-rose-500/15 bg-rose-500/5 text-rose-300'
-                      }`}
-                      key={delta.label}
-                    >
-                      {delta.value > 0 ? '+' : ''}
-                      {delta.value}
-                      {delta.suffix ?? ''} {delta.label}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </article>
-          ))
-        )}
-      </div>
-    </section>
-  );
-}
-
-function Modal({
-  title,
-  onClose,
-  headerActions,
-  wide = false,
-  children,
-}: {
-  title: string;
-  onClose: () => void;
-  headerActions?: React.ReactNode;
-  wide?: boolean;
-  children: React.ReactNode;
-}) {
-  return (
-    <div
-      className="fixed inset-0 z-30 grid place-items-center overflow-y-auto bg-black/70 p-4 backdrop-blur-sm"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <section
-        aria-labelledby="modal-title"
-        aria-modal="true"
-        className={`max-h-[calc(100dvh-2rem)] w-full overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl shadow-black/50 ${
-          wide ? 'max-w-2xl' : 'max-w-lg'
-        }`}
-        role="dialog"
-      >
-        <div className="mb-5 flex items-center justify-between gap-4">
-          <h2 className="font-serif text-xl text-amber-100" id="modal-title">
-            {title}
-          </h2>
-          <div className="flex items-center gap-1">
-            {headerActions}
-            <button
-              aria-label="Close dialog"
-              className="rounded-lg px-2 py-1 text-slate-500 hover:bg-elevated hover:text-slate-100"
-              onClick={onClose}
-              type="button"
-            >
-              ✕
-            </button>
-          </div>
-        </div>
-        {children}
-      </section>
-    </div>
   );
 }
 

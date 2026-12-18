@@ -4,11 +4,24 @@ A pragmatic full-stack starter for evolving fantasy worlds. Spring Boot 3 / Java
 
 ## Run locally
 
-1. Start PostgreSQL (`docker compose up db -d`) or set the variables in `.env.example`.
-2. Run the API: `cd backend && mvn spring-boot:run`.
-3. Run the UI: `cd frontend && npm install && npm run dev`.
+### Docker Compose (recommended)
 
-The UI is at http://localhost:5173 and the API at http://localhost:8080. Docker Compose runs the complete stack with `docker compose up --build`.
+Copy `.env.development.example` to `.env.development`, then run:
+
+```sh
+cp .env.development.example .env.development
+docker compose up --build
+```
+
+Open the dashboard at http://localhost:5173. Verification and password-reset emails are captured by Mailpit at http://localhost:8025.
+
+### Run the API and UI directly
+
+Start the local database and Mailpit with `docker compose up -d db mailpit`, then set the backend values from `.env.example` in your shell or IDE run configuration. Spring Boot does not automatically load that example file.
+
+Run the API with `cd backend && mvn spring-boot:run`, then run the UI with `cd frontend && npm install && npm run dev`. Vite defaults to `http://localhost:8080` for the API origin; if it differs, copy `frontend/.env.example` to `frontend/.env.local` and edit `VITE_API_BASE_URL`.
+
+The UI is at http://localhost:5173 and the API at http://localhost:8080.
 
 Register an account, create a world, then run simulations. `GET /api/worlds/{id}/export` provides a JSON snapshot for world data; back up the `faction-uploads` volume separately to include uploaded images. The API validates request payloads and returns consistent JSON errors.
 
@@ -20,11 +33,13 @@ Use **Settings → Appearance** to switch between the parchment light and obsidi
 
 ### World event types
 
-Event types are stored in the `event_types` table and seeded from `backend/src/main/resources/faction_event_categories.csv` when the API starts. Existing catalog entries are not overwritten by startup seeding. `GET /api/event-types` returns the enabled types and their metadata. Event requests send only the stable `type` code; the event's category/domain is derived from that catalog entry. Imported and manually authored events must reference an enabled type code.
+Event types are stored in the `event_types` table. Generated-event category types are derived from the categories in `backend/src/main/resources/event_templates.csv` when the API starts; their codes are the uppercase category names. Existing event-type records are retained for historical and manually authored/imported events. `GET /api/event-types` returns the enabled types and their metadata. Event requests send an enabled `type` code, and an event's category/domain is derived from that catalog entry.
 
 ### Event templates
 
-Generated events are loaded into the `event_templates` database table from `backend/src/main/resources/event_templates.csv` at API startup. The CSV is the source of truth: add or edit rows there, then rebuild/redeploy and restart the API to reload the catalog. Its columns are `category`, `faction_count`, `template`, and deltas for arcane power, manpower, wealth, political power, and territory. Categories must match the domains in `faction_event_categories.csv`; `faction_count` is `1` or `2`; use `{faction_1}` and, for two-faction entries, `{faction_2}` in the narrative. Deltas are signed changes, and each two-faction row applies the same five deltas to both factions. Stat values remain bounded by the existing faction-stat limits.
+Generated events are loaded into the `event_templates` database table from `backend/src/main/resources/event_templates.csv` at API startup. The CSV is the sole source of generated-event categories: add or edit rows there, then rebuild/redeploy and restart the API to reload the catalog. Its columns are `category`, `faction_count`, `template`, and deltas for arcane power, manpower, wealth, political power, and territory. `faction_count` is `1` or `2`; use `{faction_1}` and, for two-faction entries, `{faction_2}` in the narrative. Deltas are signed changes, and each two-faction row applies the same five deltas to both factions. Stat values remain bounded by the existing faction-stat limits.
+
+For AI-assisted generation of large, valid catalog additions, see [the event-template generation prompt](docs/event-template-generation-prompt.md).
 
 The dashboard's **Trigger event** controls can select any category or Random, a specific or random first faction, an optional specific or random second faction, and a severity of 0.5 or a whole number from 1 to 5 (default 1). The selected severity multiplies every template stat delta before it is applied to each participant. Since faction stats are whole numbers, fractional results are rounded to the nearest whole point, with exact halves rounded away from zero. `GET /api/worlds/{id}/event-categories` returns the categories in the loaded template catalog. The template is selected from entries matching the chosen category and number of participants. Dashboard random turns, Java scheduled turns, and the Go runner all choose from the same eligible template catalog.
 

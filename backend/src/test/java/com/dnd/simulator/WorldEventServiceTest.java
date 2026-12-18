@@ -111,7 +111,7 @@ class WorldEventServiceTest {
   }
 
   @Test
-  void randomSimulationUsesAnEnabledCategoryTemplateAndItsExactStatDeltas() {
+  void randomSimulationUsesTemplateCategoryAsEventTypeAndItsExactStatDeltas() {
     WorldService worlds = mock(WorldService.class);
     FactionRepository factionRepository = mock(FactionRepository.class);
     WorldEventRepository eventRepository = mock(WorldEventRepository.class);
@@ -121,10 +121,10 @@ class WorldEventServiceTest {
     Faction faction = mock(Faction.class);
     EventType type =
         new EventType(
-            "ALLIANCE",
-            "Alliance",
+            "POLITICS, DIPLOMACY & LEADERSHIP",
             "Politics, Diplomacy & Leadership",
-            "A political pact.");
+            "Politics, Diplomacy & Leadership",
+            null);
     EventTemplateRepository templateRepository = mock(EventTemplateRepository.class);
     EventTemplate template =
         new EventTemplate(
@@ -149,9 +149,8 @@ class WorldEventServiceTest {
     when(faction.getManpower()).thenReturn(50);
     when(faction.getInfluence()).thenReturn(50);
     when(faction.getTerritory()).thenReturn(50);
-    when(eventTypeRepository.findByEnabledTrueOrderByDomainAscNameAsc())
-        .thenReturn(List.of(type));
-    when(eventTypeRepository.findByCodeAndEnabledTrue("ALLIANCE")).thenReturn(Optional.of(type));
+    when(eventTypeRepository.findByCodeAndEnabledTrue("POLITICS, DIPLOMACY & LEADERSHIP"))
+        .thenReturn(Optional.of(type));
     when(templateRepository.findAll()).thenReturn(List.of(template));
     when(eventRepository.save(any(WorldEvent.class)))
         .thenAnswer(invocation -> invocation.getArgument(0));
@@ -168,7 +167,7 @@ class WorldEventServiceTest {
     var eventCaptor = org.mockito.ArgumentCaptor.forClass(WorldEvent.class);
     verify(eventRepository).save(eventCaptor.capture());
     WorldEvent savedEvent = eventCaptor.getValue();
-    assertEquals("ALLIANCE", savedEvent.getType().getCode());
+    assertEquals("POLITICS, DIPLOMACY & LEADERSHIP", savedEvent.getType().getCode());
     assertEquals("Politics, Diplomacy & Leadership", savedEvent.getCategory());
     assertEquals("faction-1", savedEvent.getTargetFactionId());
     assertNull(savedEvent.getSecondTargetFactionId());
@@ -192,7 +191,7 @@ class WorldEventServiceTest {
     Faction first = mock(Faction.class);
     Faction second = mock(Faction.class);
     EventType type =
-        new EventType("CONFLICT", "Conflict", "Warfare & Security", "A border battle.");
+        new EventType("WARFARE & SECURITY", "Warfare & Security", "Warfare & Security", null);
     EventTemplate template =
         new EventTemplate(
             "Warfare & Security",
@@ -220,9 +219,8 @@ class WorldEventServiceTest {
         .thenReturn(List.of(template));
     when(templateRepository.findCategories())
         .thenReturn(List.of("Warfare & Security"));
-    when(eventTypeRepository.findByEnabledTrueOrderByDomainAscNameAsc())
-        .thenReturn(List.of(type));
-    when(eventTypeRepository.findByCodeAndEnabledTrue("CONFLICT")).thenReturn(Optional.of(type));
+    when(eventTypeRepository.findByCodeAndEnabledTrue("WARFARE & SECURITY"))
+        .thenReturn(Optional.of(type));
     when(eventRepository.save(any(WorldEvent.class)))
         .thenAnswer(invocation -> invocation.getArgument(0));
     WorldEventService eventService =

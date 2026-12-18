@@ -12,10 +12,15 @@ import com.dnd.simulator.entity.EventType;
 import com.dnd.simulator.repository.EventTemplateRepository;
 import com.dnd.simulator.repository.EventTypeRepository;
 import com.dnd.simulator.service.EventTemplateCatalogInitializer;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.DefaultApplicationArguments;
+import org.springframework.core.io.ClassPathResource;
 
 class EventTemplateCatalogInitializerTest {
   @Test
@@ -30,12 +35,8 @@ class EventTemplateCatalogInitializerTest {
             "Knowledge, Magic & Exploration",
             "Environment & Society",
             "External & Monster Threats");
-    when(eventTypes.findAll())
-        .thenReturn(
-            categories.stream()
-                .map(category -> new EventType("TYPE_" + categories.indexOf(category), "Type", category, null))
-                .toList());
     List<EventTemplate> savedTemplates = new ArrayList<>();
+    List<EventType> savedTypes = new ArrayList<>();
     when(templates.saveAll(any()))
         .thenAnswer(
             invocation -> {
@@ -43,24 +44,46 @@ class EventTemplateCatalogInitializerTest {
               saved.forEach(savedTemplates::add);
               return savedTemplates;
             });
+    when(eventTypes.saveAll(any()))
+        .thenAnswer(
+            invocation -> {
+              Iterable<EventType> types = invocation.getArgument(0);
+              types.forEach(savedTypes::add);
+              return savedTypes;
+            });
 
     new EventTemplateCatalogInitializer(templates, eventTypes)
         .run(new DefaultApplicationArguments());
 
-    assertEquals(24, savedTemplates.size());
+    long expectedTemplateCount;
+    try (BufferedReader reader =
+        new BufferedReader(
+            new InputStreamReader(
+                new ClassPathResource("event_templates.csv").getInputStream(),
+                StandardCharsets.UTF_8))) {
+      expectedTemplateCount = reader.lines().skip(1).filter(line -> !line.isBlank()).count();
+    }
+
+    assertEquals(expectedTemplateCount, savedTemplates.size());
+    assertEquals(categories.size(), savedTypes.size());
     for (String category : categories) {
-      assertEquals(
-          2,
+      assertTrue(
+          savedTypes.stream()
+              .anyMatch(
+                  type ->
+                      type.getCode().equals(category.toUpperCase(Locale.ROOT))
+                          && type.getName().equals(category)
+                          && type.getDomain().equals(category)));
+    }
+    for (String category : categories) {
+      assertTrue(
           savedTemplates.stream()
               .filter(template -> template.getCategory().equals(category))
-              .filter(template -> template.getFactionCount() == 1)
-              .count());
-      assertEquals(
-          2,
+              .anyMatch(template -> template.getFactionCount() == 1));
+      assertTrue(
           savedTemplates.stream()
               .filter(template -> template.getCategory().equals(category))
-              .filter(template -> template.getFactionCount() == 2)
-              .count());
+              .anyMatch(template -> template.getFactionCount() == 2));
     }
 
     EventTemplate prototype =
