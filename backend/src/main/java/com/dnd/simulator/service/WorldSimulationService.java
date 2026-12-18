@@ -1,15 +1,15 @@
 package com.dnd.simulator.service;
 
 import com.dnd.simulator.dto.ApiDtos;
-import com.dnd.simulator.entity.EventType;
 import com.dnd.simulator.entity.EventTemplate;
 import com.dnd.simulator.entity.Faction;
+import com.dnd.simulator.entity.SimulationLog;
 import com.dnd.simulator.entity.World;
 import com.dnd.simulator.entity.WorldEvent;
-import com.dnd.simulator.entity.SimulationLog;
 import com.dnd.simulator.repository.EventTemplateRepository;
 import com.dnd.simulator.repository.SimulationLogRepository;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Random;
@@ -127,14 +127,6 @@ public class WorldSimulationService {
       Faction first,
       Faction second,
       double severity) {
-    EventType type =
-        events.enabledTypes().stream()
-            .filter(eventType -> eventType.getDomain().equals(template.getCategory()))
-            .findFirst()
-            .orElseThrow(
-                () ->
-                    new IllegalStateException(
-                        "No enabled event type is configured for " + template.getCategory()));
     String description =
         template
             .getText()
@@ -143,7 +135,7 @@ public class WorldSimulationService {
     ApiDtos.EventRequest request =
         new ApiDtos.EventRequest(
             first.getName(),
-            type.getCode(),
+            template.getCategory().toUpperCase(Locale.ROOT),
             first.getId(),
             second == null ? null : second.getId(),
             EventSeverity.scaleDelta(template.getArcanePowerDelta(), severity),

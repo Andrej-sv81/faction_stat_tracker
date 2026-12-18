@@ -8,20 +8,21 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
-import org.springframework.core.annotation.Order;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 @Component
-@Order(2)
 public class EventTemplateCatalogInitializer implements ApplicationRunner {
   private static final String CATALOG_RESOURCE = "event_templates.csv";
   private static final String HEADER =
@@ -41,8 +42,7 @@ public class EventTemplateCatalogInitializer implements ApplicationRunner {
   @Override
   @Transactional
   public void run(ApplicationArguments args) throws Exception {
-    Set<String> categories =
-        eventTypes.findAll().stream().map(EventType::getDomain).collect(java.util.stream.Collectors.toSet());
+    Map<String, String> categoriesByCode = new HashMap<>();
     List<EventTemplate> loadedTemplates = new ArrayList<>();
 
     try (BufferedReader reader =
@@ -73,8 +73,13 @@ public class EventTemplateCatalogInitializer implements ApplicationRunner {
         String category = fields.get(0).strip();
         int factionCount = parseInteger(fields.get(1), lineNumber, "faction_count");
         String text = fields.get(2).strip();
-        if (!categories.contains(category)) {
-          throw invalidRow(lineNumber, "unknown event category: " + category);
+        String categoryCode = category.toUpperCase(Locale.ROOT);
+        if (category.isBlank() || categoryCode.length() > 64) {
+          throw invalidRow(lineNumber, "category must be between 1 and 64 characters");
+        }
+        String previousCategory = categoriesByCode.putIfAbsent(categoryCode, category);
+        if (previousCategory != null && !previousCategory.equals(category)) {
+          throw invalidRow(lineNumber, "category conflicts with " + previousCategory);
         }
         validateTemplate(text, factionCount, lineNumber);
 
@@ -102,6 +107,13 @@ public class EventTemplateCatalogInitializer implements ApplicationRunner {
       throw new IllegalStateException("The event template catalog must contain at least one row");
     }
 
+    eventTypes.saveAll(
+        categoriesByCode.entrySet().stream()
+            .map(
+                entry ->
+                    new EventType(
+                        entry.getKey(), entry.getValue(), entry.getValue(), null))
+            .toList());
     templates.deleteAllInBatch();
     templates.saveAll(loadedTemplates);
   }

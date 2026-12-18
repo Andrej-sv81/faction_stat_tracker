@@ -16,3 +16,4 @@ uploads/
 backend/.idea/
 backend/.vscode/
 docs/hosting-implementation-prompt.md
+docs/event-template-generation-prompt.md
